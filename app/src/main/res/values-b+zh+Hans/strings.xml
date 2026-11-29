@@ -36,6 +36,20 @@
     <string name="option_audio_diagnostics">音频诊断</string>
     <string name="option_xiaomi_audio_on">小米音频兼容 · 开启</string>
     <string name="option_xiaomi_audio_off">小米音频兼容 · 关闭</string>
+    <string name="option_about">关于 OTV</string>
+
+    <!-- 关于 OTV -->
+    <string name="about_tagline">专为小米 Android TV 打造的现代化地面数字电视（DTMB）播放器</string>
+    <string name="about_label_version">当前版本</string>
+    <string name="about_label_build_date">编译日期</string>
+    <string name="about_label_github">项目主页</string>
+    <string name="about_label_license">开源协议</string>
+    <string name="about_value_license">MIT License</string>
+    <string name="about_label_platform">技术架构</string>
+    <string name="about_value_platform">Android TV Input Framework (TIF) · DTMB</string>
+    <string name="about_label_features">核心特性</string>
+    <string name="about_value_features">沉浸式频道栏 · 矩阵 EPG / XMLTV · 音轨字幕 · 小米音频兼容</string>
+    <string name="about_copyright">© 2026 ooking · 开源免费软件</string>
 
     <!-- 频道栏与空状态 -->
     <string name="sidebar_all_channels">全部频道</string>
@@ -232,5 +246,5 @@
     <string name="help_back_full">退出 OTV 应用</string>
     <string name="help_key_menu">菜单键</string>
     <string name="help_menu_full">音轨 / 字幕 / 画质设置</string>
-    <string name="help_menu_panel">打开右侧设置抽屉</string>
+    <string name="help_menu_panel">打开左侧设置抽屉</string>
 </resources>

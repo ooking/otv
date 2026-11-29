@@ -21,7 +21,6 @@
     <!-- Options Panel -->
     <string name="options_title">Settings &amp; Options</string>
     <string name="options_subtitle">Press OK to select · Back to close</string>
-    <string name="options_footer" translatable="false">OTV  %1$s</string>
     <string name="option_audio_tracks">Audio &amp; Tracks</string>
     <string name="option_subtitles">Subtitles</string>
     <string name="option_picture_settings">Picture Settings</string>
@@ -39,6 +38,20 @@
     <string name="option_audio_diagnostics">Audio Diagnostics</string>
     <string name="option_xiaomi_audio_on">Xiaomi Audio Compatibility · On</string>
     <string name="option_xiaomi_audio_off">Xiaomi Audio Compatibility · Off</string>
+    <string name="option_about">About OTV</string>
+
+    <!-- About OTV -->
+    <string name="about_tagline">Modern DTMB Live TV player built for Xiaomi Android TV</string>
+    <string name="about_label_version">Version</string>
+    <string name="about_label_build_date">Build Date</string>
+    <string name="about_label_github">GitHub</string>
+    <string name="about_label_license">License</string>
+    <string name="about_value_license">MIT License</string>
+    <string name="about_label_platform">Architecture</string>
+    <string name="about_value_platform">Android TV Input Framework (TIF) · DTMB</string>
+    <string name="about_label_features">Highlights</string>
+    <string name="about_value_features">Channel Bar · Matrix EPG / XMLTV · Audio &amp; Subs · Xiaomi Audio</string>
+    <string name="about_copyright">© 2026 ooking · Open Source Software</string>
 
     <!-- Channel Sidebar & Empty States -->
     <string name="sidebar_all_channels">All Channels</string>

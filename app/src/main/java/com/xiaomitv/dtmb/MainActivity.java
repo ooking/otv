@@ -89,6 +89,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     private SharedPreferences preferences;
     private AlertDialog scanPromptDialog;
     private RemoteHelpDialog helpDialog;
+    private AboutDialog aboutDialog;
     private Set<String> favorites = Collections.emptySet();
     private Set<String> hiddenChannels = Collections.emptySet();
     private List<Long> channelOrder = Collections.emptyList();
@@ -204,6 +205,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     protected void onDestroy() {
         dismissScanPrompt();
         dismissHelpDialog();
+        dismissAboutDialog();
         if (mediaSession != null) {
             mediaSession.setActive(false);
             mediaSession.release();
@@ -475,6 +477,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     @Override
     public void openHelp() {
         dismissHelpDialog();
+        dismissAboutDialog();
         helpDialog = new RemoteHelpDialog(this, screen.style);
         helpDialog.show();
     }
@@ -483,6 +486,19 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         if (helpDialog != null) {
             if (helpDialog.isShowing()) helpDialog.dismiss();
             helpDialog = null;
+        }
+    }
+
+    private void openAbout() {
+        dismissAboutDialog();
+        aboutDialog = new AboutDialog(this, screen.style);
+        aboutDialog.show();
+    }
+
+    private void dismissAboutDialog() {
+        if (aboutDialog != null) {
+            if (aboutDialog.isShowing()) aboutDialog.dismiss();
+            aboutDialog = null;
         }
     }
 
@@ -552,6 +568,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
                     ? R.string.option_xiaomi_audio_on : R.string.option_xiaomi_audio_off);
             items.add(new TvScreen.Option(label, R.drawable.ic_audio, this::showXiaomiAudioSetting));
         }
+        items.add(new TvScreen.Option(getString(R.string.option_about), R.drawable.ic_info,
+                "", true, this::openAbout));
         return items;
     }
 

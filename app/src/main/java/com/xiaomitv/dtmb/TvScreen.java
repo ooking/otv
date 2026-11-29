@@ -142,18 +142,7 @@ final class TvScreen {
         optionsParams.topMargin = style.dp(14);
         options.addView(optionsList, optionsParams);
 
-        boolean debugBuild = AppVersion.isDebug(activity);
-        TextView optFooter = style.text(12, debugBuild ? 0xfffbbf24 : 0xff8c92a4, true);
-        optFooter.setTextSize(11.5f);
-        optFooter.setFontFeatureSettings("tnum");
-        optFooter.setSingleLine(true);
-        style.trim(optFooter, 1);
-        optFooter.setText(activity.getString(R.string.options_footer, AppVersion.badgeText(activity)));
-        optFooter.setGravity(Gravity.CENTER);
-        optFooter.setPadding(0, style.dp(10), 0, 0);
-        options.addView(optFooter);
-
-        root.addView(options, inset(new FrameLayout.LayoutParams(panelWidth(0.36f, 530), -1, Gravity.END)));
+        root.addView(options, inset(new FrameLayout.LayoutParams(panelWidth(0.36f, 530), -1, Gravity.START)));
         options.setVisibility(View.GONE);
 
         activity.setContentView(root);
@@ -178,6 +167,7 @@ final class TvScreen {
 
     void showChannels() {
         if (push(Layer.CHANNELS)) {
+            sidebar.startClock();
             sidebar.focusInitial();
             if (ValueAnimator.areAnimatorsEnabled()) {
                 sidebar.view.setTranslationY(style.dp(24));
@@ -299,6 +289,7 @@ final class TvScreen {
     void finish() {
         clearBanner();
         clearTransition();
+        sidebar.stopClock();
         sidebar.view.animate().cancel();
     }
 
@@ -330,7 +321,10 @@ final class TvScreen {
         }
         viewFor(top).setVisibility(View.VISIBLE);
         switch (top) {
-            case CHANNELS -> sidebar.restoreFocus(sidebarFocus);
+            case CHANNELS -> {
+                sidebar.startClock();
+                sidebar.restoreFocus(sidebarFocus);
+            }
             case GUIDE -> guide.restoreFocus();
             case OPTIONS -> focusOptions();
         }
@@ -347,6 +341,7 @@ final class TvScreen {
     private void hide(Layer layer) {
         View view = viewFor(layer);
         if (layer == Layer.CHANNELS) {
+            sidebar.stopClock();
             view.animate().cancel();
             view.setAlpha(1f);
             view.setTranslationY(0f);

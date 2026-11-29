@@ -15,6 +15,7 @@ import com.xiaomitv.dtmb.TvListings.Channel;
 import com.xiaomitv.dtmb.TvListings.Program;
 
 import java.text.DateFormat;
+import java.text.SimpleDateFormat;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
@@ -27,6 +28,7 @@ final class ChannelSidebar {
     private final TvStyle style;
     private final TvScreen.Actions actions;
     private final DateFormat timeFormat;
+    private final SimpleDateFormat clockFormat;
     private final ChannelPreviews previews;
 
     // 顶部控制胶囊行 (图 2 胶囊条)
@@ -35,6 +37,14 @@ final class ChannelSidebar {
     private final Button guideBtn;
     private final Button optionsBtn;
     private final Button helpBtn;
+    private final TextView clockView;
+    private final Runnable clockTicker = new Runnable() {
+        @Override
+        public void run() {
+            refreshClock();
+            view.postDelayed(this, 15_000L);
+        }
+    };
     private boolean showingFavorites;
 
     // 中部横向电视频道走马灯 (图 2 底部横向频道卡片)
@@ -59,6 +69,9 @@ final class ChannelSidebar {
         this.style = style;
         this.actions = actions;
         this.timeFormat = android.text.format.DateFormat.getTimeFormat(context);
+        this.clockFormat = new SimpleDateFormat(
+                context.getString(R.string.guide_clock_format),
+                AppLanguage.activeLocale(context));
 
         // 底部整体浮层面板：深色毛玻璃，位于屏幕下部
         view = new LinearLayout(context);
@@ -84,27 +97,23 @@ final class ChannelSidebar {
         addCapsule(controlsRow, optionsBtn);
         addCapsule(controlsRow, helpBtn);
 
-        // 右侧单行展示当前版本号、构建类型与编译日期（等宽数字对齐，强制单行不断行）
+        // 右侧单行展示当前日期与时间（等宽数字对齐，强制单行不断行）
         View spacer = new View(context);
         spacer.setFocusable(false);
         spacer.setMinimumWidth(style.dp(14));
         spacer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         controlsRow.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
 
-        boolean debugBuild = AppVersion.isDebug(context);
-        TextView versionBadge = style.text(12, debugBuild ? 0xfffbbf24 : 0xff9aa0b2, true);
-        versionBadge.setTextSize(11.5f);
-        versionBadge.setFontFeatureSettings("tnum");
-        versionBadge.setSingleLine(true);
-        style.trim(versionBadge, 1);
-        versionBadge.setText(AppVersion.badgeText(context));
-        versionBadge.setFocusable(false);
-        versionBadge.setPadding(style.dp(11), style.dp(4), style.dp(11), style.dp(4));
-        versionBadge.setBackground(style.surface(
-                debugBuild ? 0x33f59e0b : 0x66222530,
-                12,
-                debugBuild ? 0x66f59e0b : 0x28ffffff));
-        controlsRow.addView(versionBadge, new LinearLayout.LayoutParams(-2, -2));
+        clockView = style.text(12, 0xffd4d8e4, true);
+        clockView.setTextSize(12.5f);
+        clockView.setFontFeatureSettings("tnum");
+        clockView.setSingleLine(true);
+        style.trim(clockView, 1);
+        clockView.setFocusable(false);
+        clockView.setPadding(style.dp(12), style.dp(5), style.dp(12), style.dp(5));
+        clockView.setBackground(style.surface(0x66222530, 12, 0x28ffffff));
+        refreshClock();
+        controlsRow.addView(clockView, new LinearLayout.LayoutParams(-2, -2));
 
         // 2. 空状态提示与快捷操作按钮
         emptyContainer = new LinearLayout(context);
@@ -183,8 +192,23 @@ final class ChannelSidebar {
         return drawable;
     }
 
+    void startClock() {
+        stopClock();
+        refreshClock();
+        view.postDelayed(clockTicker, 15_000L);
+    }
+
+    void stopClock() {
+        view.removeCallbacks(clockTicker);
+    }
+
+    private void refreshClock() {
+        clockView.setText(clockFormat.format(new Date()));
+    }
+
     void update(List<Channel> channels, Set<String> favorites, long playingId, boolean onlyFavorites,
                 TvScreen.EmptyState emptyState, Function<Channel, Program> nowPlaying) {
+        refreshClock();
         boolean cardHadFocus = cardsContainer.hasFocus();
         boolean actionWasVisible = emptyActionBtn.getVisibility() == View.VISIBLE;
         boolean actionHadFocus = emptyActionBtn.hasFocus();
