@@ -279,10 +279,19 @@
     <string name="usage_state">使用状态</string>
     <string name="usage_live">直播收看</string>
     <string name="usage_idle">其他前台使用</string>
-    <string name="usage_summary">前台使用  %1$s     ·     直播收看  %2$s</string>
+    <string name="usage_total">前台使用</string>
+    <string name="usage_ratio">直播占比</string>
+    <string name="usage_channel_share">频道收看占比</string>
+    <string name="usage_trend">每日使用趋势 · 最多显示 30 天</string>
+    <string name="usage_by_weekday">每周各日使用时长</string>
+    <string name="usage_by_hour">24 小时使用分布</string>
+    <string name="usage_by_state">前台使用构成</string>
+    <string name="usage_details">时长明细</string>
+    <string name="usage_units">时:分:秒      占比</string>
+    <string name="usage_loading">正在读取…</string>
     <string name="usage_empty">当前筛选范围内暂无记录</string>
     <string name="usage_error">无法读取使用统计</string>
-    <string name="usage_hint">仅保存在本机   ·   时长按时、分、秒显示   ·   选中筛选项后按确认键切换</string>
+    <string name="usage_hint">确认键选择范围和维度   ·   上下键浏览明细   ·   数据仅保存在本机</string>
     <string-array name="usage_ranges">
         <item>全部时间</item>
         <item>今天</item>

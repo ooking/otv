@@ -11,8 +11,7 @@ import java.util.List;
 
 /** Accessed only on the statistics worker. No session log or per-event timestamps. */
 final class UsageStore extends SQLiteOpenHelper {
-    record Bar(String label, long millis) {}
-    record Report(long total, long watching, List<Bar> bars) {}
+    record Report(long total, long watching, LocalDate today, List<UsageSeries.Entry> bars) {}
 
     UsageStore(Context context) {
         super(context.getApplicationContext(), "usage.db", null, 1);
@@ -67,12 +66,12 @@ final class UsageStore extends SQLiteOpenHelper {
             total = c.getLong(0);
             watching = c.getLong(1);
         }
-        List<Bar> bars = new ArrayList<>();
+        List<UsageSeries.Entry> bars = new ArrayList<>();
         try (Cursor c = db.rawQuery("SELECT label, SUM(millis) AS duration FROM usage"
                 + " WHERE dimension=? AND day BETWEEN ? AND ? GROUP BY label ORDER BY " + dimension.order,
                 new String[]{dimension.key, since, until})) {
-            while (c.moveToNext()) bars.add(new Bar(c.getString(0), c.getLong(1)));
+            while (c.moveToNext()) bars.add(new UsageSeries.Entry(c.getString(0), c.getLong(1)));
         }
-        return new Report(total, watching, bars);
+        return new Report(total, watching, today, bars);
     }
 }

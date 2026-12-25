@@ -281,10 +281,19 @@
     <string name="usage_state">Activity</string>
     <string name="usage_live">Live TV</string>
     <string name="usage_idle">Other foreground use</string>
-    <string name="usage_summary">OTV  %1$s     ·     Live TV  %2$s</string>
+    <string name="usage_total">Foreground time</string>
+    <string name="usage_ratio">Live TV share</string>
+    <string name="usage_channel_share">Share of live viewing</string>
+    <string name="usage_trend">Daily usage · up to 30 days</string>
+    <string name="usage_by_weekday">Usage by weekday</string>
+    <string name="usage_by_hour">Usage by hour</string>
+    <string name="usage_by_state">Foreground activity</string>
+    <string name="usage_details">Details</string>
+    <string name="usage_units">H:M:S     Share</string>
+    <string name="usage_loading">Loading…</string>
     <string name="usage_empty">No usage for this selection yet</string>
     <string name="usage_error">Unable to read usage data</string>
-    <string name="usage_hint">Stored on this TV only   ·   Hours : minutes : seconds   ·   Press OK to cycle filters</string>
+    <string name="usage_hint">OK to select   ·   Up / down for details   ·   Stored on this TV only</string>
     <string-array name="usage_ranges">
         <item>All time</item>
         <item>Today</item>
