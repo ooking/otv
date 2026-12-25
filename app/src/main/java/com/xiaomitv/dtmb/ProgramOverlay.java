@@ -25,6 +25,7 @@ final class ProgramOverlay extends LinearLayout {
     private final Handler handler;
     private final TvStyle style;
     private final DateFormat time;
+    private final ProgramReminders reminders;
     private final TextView channelBadge;
     private final TextView title;
     private final TextView metadata;
@@ -38,11 +39,12 @@ final class ProgramOverlay extends LinearLayout {
     private boolean temporary;
     private boolean switching;
 
-    ProgramOverlay(Activity activity, Handler handler, TvStyle style) {
+    ProgramOverlay(Activity activity, Handler handler, TvStyle style, ProgramReminders reminders) {
         super(activity);
         this.activity = activity;
         this.handler = handler;
         this.style = style;
+        this.reminders = reminders;
         time = android.text.format.DateFormat.getTimeFormat(activity);
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
@@ -186,8 +188,14 @@ final class ProgramOverlay extends LinearLayout {
         content.setText(channel.label() + "\n" + when
                 + (description.isEmpty() ? "" : "\n\n" + description));
         scroll.addView(content);
-        new AlertDialog.Builder(activity).setTitle(program.title()).setView(scroll)
-                .setPositiveButton(R.string.action_back, null).setOnDismissListener(dialog -> renewTimeout()).show();
+        AlertDialog.Builder builder = new AlertDialog.Builder(activity).setTitle(program.title()).setView(scroll)
+                .setNegativeButton(R.string.action_back, null).setOnDismissListener(dialog -> renewTimeout());
+        if (program.start() > System.currentTimeMillis()) {
+            boolean enabled = reminders.contains(channel, program);
+            builder.setPositiveButton(enabled ? R.string.reminder_cancel : R.string.reminder_add,
+                    (dialog, which) -> reminders.set(channel, program, !enabled));
+        }
+        builder.show();
     }
 
     void close() {

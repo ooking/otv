@@ -97,7 +97,7 @@ final class TvListings {
         return channels;
     }
 
-    Map<String, List<Program>> programs(List<Channel> channels, long now, long until,
+    Map<String, List<Program>> programs(List<Channel> channels, long from, long until,
                                         CancellationSignal signal) {
         Map<Long, String> keys = new HashMap<>();
         for (Channel channel : channels) keys.put(channel.id(), channel.guideKey());
@@ -107,7 +107,7 @@ final class TvListings {
                 Programs.COLUMN_END_TIME_UTC_MILLIS, Programs.COLUMN_SHORT_DESCRIPTION,
                 Programs.COLUMN_LONG_DESCRIPTION};
         Uri uri = channels.size() == 1
-                ? TvContract.buildProgramsUriForChannel(channels.get(0).id(), now, until)
+                ? TvContract.buildProgramsUriForChannel(channels.get(0).id(), from, until)
                 : Programs.CONTENT_URI;
         try (Cursor cursor = resolver.query(uri, columns, null, null, null, signal)) {
             if (cursor == null) throw new IllegalStateException("TV provider unavailable");
@@ -119,7 +119,7 @@ final class TvListings {
                 long end = cursor.getLong(3);
                 String title = cursor.getString(1);
                 if (title != null && !title.trim().isEmpty()
-                        && start < until && end > now && end > start) {
+                        && start < until && end > from && end > start) {
                     programs.computeIfAbsent(key, ignored -> new ArrayList<>())
                             .add(new Program(title.trim(), start, end,
                                     value(cursor.getString(5), cursor.getString(4))));

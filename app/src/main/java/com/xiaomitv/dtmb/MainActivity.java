@@ -81,6 +81,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     private TvInputManager inputs;
     private TvListings listings;
     private ProgramGuide guide;
+    private ProgramReminders reminders;
     private TvScreen screen;
     private Playback playback;
     private XiaomiAvSettings avSettings;
@@ -90,6 +91,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     private AlertDialog scanPromptDialog;
     private RemoteHelpDialog helpDialog;
     private AboutDialog aboutDialog;
+    private UsageTracker usage;
+    private UsageDialog usageDialog;
     private Set<String> favorites = Collections.emptySet();
     private Set<String> hiddenChannels = Collections.emptySet();
     private List<Long> channelOrder = Collections.emptyList();
@@ -115,6 +118,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     @Override
     public void onCreate(Bundle savedState) {
         super.onCreate(savedState);
+        usage = new UsageTracker(this, handler);
         if (savedState != null) {
             autoPermissionRequested = savedState.getBoolean(STATE_AUTO_PERM_REQUESTED, false);
             autoScanPrompted = savedState.getBoolean(STATE_AUTO_SCAN_PROMPTED, false);
@@ -147,7 +151,11 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         hiddenChannels = ChannelManager.loadHidden(preferences);
         channelOrder = ChannelManager.loadOrder(preferences);
         previews = new ChannelPreviews(handler);
-        screen = new TvScreen(this, handler, this, previews);
+        reminders = new ProgramReminders(this, handler, preferences, this::findChannel, this::select, () -> {
+            refreshOpenGuide();
+            refreshOptions();
+        });
+        screen = new TvScreen(this, handler, this, previews, preferences, reminders);
         avSettings = new XiaomiAvSettings(this, screen::hidePanels);
         guide = new ProgramGuide(this, listings, handler, this::renderGuide);
         playback = new Playback(screen.video, audioManager, preferences, handler,
@@ -167,6 +175,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     @Override
     protected void onResume() {
         super.onResume();
+        usage.resume();
         active = true;
         resumePlayback = true;
         if (inputs != null) inputs.registerCallback(inputCallback, handler);
@@ -184,10 +193,12 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     @Override
     protected void onPause() {
         active = false;
+        usage.pause();
         updateScreenKeepOn(false);
         updateMediaSession(false);
         handler.removeCallbacks(refreshChannels);
         guide.stop();
+        reminders.stop();
         screen.clearBanner();
         screen.clearTransition();
         cancelChannelQuery();
@@ -206,6 +217,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         dismissScanPrompt();
         dismissHelpDialog();
         dismissAboutDialog();
+        if (usageDialog != null) usageDialog.dismiss();
+        usage.close();
         if (mediaSession != null) {
             mediaSession.setActive(false);
             mediaSession.release();
@@ -324,6 +337,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
 
     @Override
     public void onTuning(long id, boolean switching) {
+        if (active) usage.live(null);
         previews.cancel();
         guide.cancelTunedRefresh();
         if (switching) screen.beginTransition();
@@ -346,6 +360,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
             return;
         }
         current = ready;
+        usage.live(playback.isPlaying() ? ready : null);
+        reminders.watching(id);
         updateMediaMetadata(ready);
         if (!notice.isEmpty()) {
             Toast.makeText(this, notice, Toast.LENGTH_SHORT).show();
@@ -388,6 +404,9 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
 
     @Override
     public void onPlaybackActiveChanged(boolean playing) {
+        if (active) usage.live(playing ? findChannel(playback.channelId()) : null);
+        if (active && playing) reminders.watching(playback.channelId());
+        else reminders.stop();
         updateScreenKeepOn(playing);
         updateMediaSession(playing);
     }
@@ -523,6 +542,10 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
 
     private List<TvScreen.Option> optionItems() {
         List<TvScreen.Option> items = new ArrayList<>();
+        if (screen.guideOpen()) {
+            items.add(new TvScreen.Option(getString(R.string.guide_choose_day), R.drawable.ic_guide,
+                    screen::chooseGuideDay));
+        }
         if (!canReadListings()) {
             items.add(new TvScreen.Option(permissionActionLabel(), R.drawable.ic_guide,
                     this::handleListingsPermissionAction));
@@ -549,6 +572,14 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
             items.add(new TvScreen.Option(getString(R.string.option_channel_manager), R.drawable.ic_channels,
                     "", current != null, this::openChannelManager));
         }
+        items.add(new TvScreen.Option(getString(R.string.option_reminders), R.drawable.ic_reminder,
+                reminders.summary(), reminders::manage));
+        items.add(new TvScreen.Option(getString(R.string.option_clock), R.drawable.ic_clock,
+                screen.clock.summary(), () -> screen.clock.choose(this::refreshOptions)));
+        items.add(new TvScreen.Option(getString(R.string.usage_title), R.drawable.ic_usage, () -> {
+            if (usageDialog == null) usageDialog = new UsageDialog(this, screen.style, usage);
+            usageDialog.show();
+        }));
         items.add(new TvScreen.Option(getString(R.string.option_language), R.drawable.ic_language,
                 AppLanguage.summary(this), this::showLanguageSettings));
         items.add(new TvScreen.Option(getString(R.string.sidebar_help), R.drawable.ic_help,

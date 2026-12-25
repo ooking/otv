@@ -2,6 +2,7 @@ package com.xiaomitv.dtmb;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.media.tv.TvView;
@@ -62,6 +63,7 @@ final class TvScreen {
     private enum Layer { CHANNELS, GUIDE, OPTIONS }
 
     final TvView video;
+    final PlaybackClock clock;
 
     private final Activity activity;
     final TvStyle style;
@@ -79,7 +81,8 @@ final class TvScreen {
     private View sidebarFocus;
     private int optionSelection;
 
-    TvScreen(Activity activity, Handler handler, Actions actions, ChannelPreviews previews) {
+    TvScreen(Activity activity, Handler handler, Actions actions, ChannelPreviews previews,
+             SharedPreferences preferences, ProgramReminders reminders) {
         this.activity = activity;
         style = new TvStyle(activity);
         root = new FrameLayout(activity);
@@ -97,7 +100,8 @@ final class TvScreen {
         transition.setVisibility(View.GONE);
         root.addView(transition, new FrameLayout.LayoutParams(-1, -1));
 
-        banner = new ProgramOverlay(activity, handler, style);
+        clock = new PlaybackClock(activity, preferences, root, style);
+        banner = new ProgramOverlay(activity, handler, style, reminders);
         root.addView(banner, inset(new FrameLayout.LayoutParams(-1, -2, Gravity.TOP)));
         status = style.text(17, TvStyle.TEXT, true);
         status.setPadding(style.dp(16), style.dp(9), style.dp(16), style.dp(9));
@@ -110,7 +114,7 @@ final class TvScreen {
         root.addView(sidebar.view, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         sidebar.view.setVisibility(View.GONE);
 
-        guide = new GuideGrid(activity, style, actions);
+        guide = new GuideGrid(activity, style, actions, reminders);
         root.addView(guide, new FrameLayout.LayoutParams(-1, -1));
         guide.setVisibility(View.GONE);
 
@@ -187,6 +191,11 @@ final class TvScreen {
     void updateGuide(List<Channel> channels, long playingId, boolean onlyFavorites,
                      Function<Channel, List<Program>> schedules) {
         if (guideOpen()) guide.update(channels, playingId, onlyFavorites, schedules);
+    }
+
+    void chooseGuideDay() {
+        if (optionsOpen()) back();
+        if (history.peek() == Layer.GUIDE) guide.chooseDay();
     }
 
     void closeGuide() {

@@ -3,10 +3,10 @@ package com.xiaomitv.dtmb;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
@@ -14,7 +14,6 @@ import android.util.LruCache;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -24,7 +23,11 @@ import com.xiaomitv.dtmb.TvListings.Program;
 
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
@@ -42,6 +45,8 @@ final class GuideGrid extends LinearLayout {
     private final String cellLiveTagText;
     private final TvStyle style;
     private final TvScreen.Actions actions;
+    private final ProgramReminders reminders;
+    private final DateTimeFormatter dayFormat;
     private final DateFormat clockFormat;
     private final DateFormat hourFormat;
     private final DateFormat timeFormat;
@@ -50,6 +55,7 @@ final class GuideGrid extends LinearLayout {
     private final TextView groupPill;
     private final TextView heroMeta;
     private final TextView heroLiveTag;
+    private final TextView reminderTag;
     private final TextView heroSynopsis;
     private final TextView clockView;
 
@@ -72,15 +78,17 @@ final class GuideGrid extends LinearLayout {
     private final int headerHeight;
     private final int hourHeight;
 
-    GuideGrid(Context context, TvStyle style, TvScreen.Actions actions) {
+    GuideGrid(Context context, TvStyle style, TvScreen.Actions actions, ProgramReminders reminders) {
         super(context);
         this.context = context;
         this.style = style;
         this.actions = actions;
+        this.reminders = reminders;
         this.noProgramText = context.getString(R.string.sidebar_no_program);
         this.rulerTimeText = context.getString(R.string.guide_ruler_time);
         this.cellLiveTagText = context.getString(R.string.guide_live_tag);
         Locale locale = AppLanguage.activeLocale(context);
+        dayFormat = DateTimeFormatter.ofPattern("MM/dd (E)", locale);
         this.clockFormat = new SimpleDateFormat(context.getString(R.string.guide_clock_format), locale);
         this.hourFormat = new SimpleDateFormat(context.getString(R.string.guide_hour_format), locale);
         setOrientation(VERTICAL);
@@ -121,6 +129,10 @@ final class GuideGrid extends LinearLayout {
         LinearLayout.LayoutParams tagParams = new LinearLayout.LayoutParams(-2, -2);
         tagParams.leftMargin = style.dp(10);
         metaRow.addView(heroLiveTag, tagParams);
+        reminderTag = style.text(12, TvStyle.GOLD_GUIDE, true);
+        style.setLeadingIcon(reminderTag, R.drawable.ic_reminder, 14, 4);
+        reminderTag.setVisibility(GONE);
+        metaRow.addView(reminderTag, tagParams);
         centerHero.addView(metaRow, new LinearLayout.LayoutParams(-2, -2));
 
         heroSynopsis = style.text(14, 0xffa0a4b5, false);
@@ -145,6 +157,10 @@ final class GuideGrid extends LinearLayout {
         LinearLayout.LayoutParams groupParams = new LinearLayout.LayoutParams(-2, -2);
         groupParams.topMargin = style.dp(6);
         rightGroup.addView(groupPill, groupParams);
+        TextView dayHint = style.text(12, TvStyle.MUTED, false);
+        dayHint.setText(R.string.guide_day_hint);
+        dayHint.setPadding(0, style.dp(4), 0, 0);
+        rightGroup.addView(dayHint);
         header.addView(rightGroup, new LinearLayout.LayoutParams(style.dp(180), -2));
 
         addView(header, new LayoutParams(-1, -2));
@@ -157,8 +173,7 @@ final class GuideGrid extends LinearLayout {
     void show(List<Channel> channels, long playingId, boolean onlyFavorites,
               Function<Channel, List<Program>> schedules) {
         cursor = System.currentTimeMillis();
-        windowStart = currentHour();
-        earliest = windowStart - 2 * HOUR;
+        windowStart = hourOf(cursor);
         this.channels = Collections.emptyList();
         matrix.resetScroll();
         update(channels, playingId, onlyFavorites, schedules);
@@ -173,33 +188,60 @@ final class GuideGrid extends LinearLayout {
         this.playingId = playingId;
         this.schedules = schedules;
         now = System.currentTimeMillis();
+        earliest = now - GuideCache.HISTORY;
         groupPill.setText(onlyFavorites ? R.string.guide_group_favorites : R.string.guide_group_all);
 
         if (channels.isEmpty()) {
             clockView.setText(clockFormat.format(new Date(now)));
             heroMeta.setText(onlyFavorites ? context.getString(R.string.empty_no_favorites) : noProgramText);
-            heroLiveTag.setVisibility(INVISIBLE);
+            heroLiveTag.setVisibility(GONE);
+            reminderTag.setVisibility(GONE);
             heroSynopsis.setText("");
             matrix.invalidate();
             return;
         }
 
-        latest = windowStart + WINDOW;
+        latest = hourOf(now) + WINDOW;
         for (Channel channel : channels) {
             List<Program> schedule = schedules.apply(channel);
             if (!schedule.isEmpty()) {
                 long end = schedule.get(schedule.size() - 1).end();
-                latest = Math.max(latest, end);
+                latest = Math.max(latest, Math.min(end, now + GuideCache.WINDOW));
             }
         }
 
         cursor = Math.max(earliest, Math.min(cursor, latest - 1));
+        if (cursor < windowStart || cursor >= windowStart + WINDOW) windowStart = hourOf(cursor);
         int index = channelIndex(selectedId);
         selectedChannelIndex = index >= 0 ? index : Math.max(0, channelIndex(playingId));
 
         renderHeader();
         matrix.ensureVisible();
         matrix.invalidate();
+    }
+
+    void chooseDay() {
+        if (channels.isEmpty()) return;
+        ZoneId zone = ZoneId.systemDefault();
+        LocalDate first = Instant.ofEpochMilli(earliest).atZone(zone).toLocalDate();
+        LocalDate last = Instant.ofEpochMilli(latest - 1).atZone(zone).toLocalDate();
+        LocalDate selected = Instant.ofEpochMilli(cursor).atZone(zone).toLocalDate();
+        String[] labels = new String[(int) (last.toEpochDay() - first.toEpochDay()) + 2];
+        labels[0] = context.getString(R.string.guide_now);
+        for (int i = 1; i < labels.length; i++) labels[i] = dayFormat.format(first.plusDays(i - 1));
+        int checked = (int) (selected.toEpochDay() - first.toEpochDay()) + 1;
+        new AlertDialog.Builder(context).setTitle(R.string.guide_choose_day)
+                .setSingleChoiceItems(labels, checked, (dialog, index) -> {
+                    dialog.dismiss();
+                    if (channels.isEmpty()) return;
+                    cursor = index == 0 ? System.currentTimeMillis()
+                            : GuideTimeline.onDay(cursor, first.plusDays(index - 1), zone, earliest, latest);
+                    windowStart = hourOf(cursor);
+                    matrix.resetScroll();
+                    renderHeader();
+                    restoreFocus();
+                })
+                .setNegativeButton(R.string.action_back, null).show();
     }
 
     void restoreFocus() {
@@ -231,7 +273,6 @@ final class GuideGrid extends LinearLayout {
 
     private void moveVertical(int direction) {
         if (channels.isEmpty()) return;
-        Channel channel = channels.get(selectedChannelIndex);
         Slot slot = slotAt(selectedChannelIndex, cursor);
         if (direction > 0) {
             cursor = slot.program() == null ? Math.min(cursor + TICK, slot.end()) : slot.end();
@@ -289,22 +330,31 @@ final class GuideGrid extends LinearLayout {
         Slot slot = slotAt(selectedChannelIndex, cursor);
         Program program = slot.program();
 
-        clockView.setText(clockFormat.format(new Date(System.currentTimeMillis())));
+        now = System.currentTimeMillis();
+        clockView.setText(clockFormat.format(new Date(now)));
+        long dateTime = program == null ? cursor : program.start();
+        String day = dayFormat.format(Instant.ofEpochMilli(dateTime).atZone(ZoneId.systemDefault()));
+        String heading = day + "   " + channel.name() + "   ";
+        reminderTag.setVisibility(GONE);
 
         if (program != null) {
             long minutes = Math.max(1, (program.end() - program.start()) / 60000L);
-            String timeSpan = channel.name() + "   " + timeFormat.format(new Date(program.start())) + " ~ "
+            String timeSpan = heading + timeFormat.format(new Date(program.start())) + " ~ "
                     + timeFormat.format(new Date(program.end())) + " "
                     + context.getString(R.string.guide_duration_minutes, minutes);
-            heroMeta.setText(timeSpan);
+            heroMeta.setText(timeSpan + "   " + program.title());
             boolean isLive = now >= program.start() && now < program.end();
-            heroLiveTag.setVisibility(isLive ? VISIBLE : INVISIBLE);
+            heroLiveTag.setVisibility(isLive ? VISIBLE : GONE);
+            if (program.start() > now) {
+                reminderTag.setText(reminders.contains(channel, program)
+                        ? R.string.reminder_set : R.string.reminder_hint);
+                reminderTag.setVisibility(VISIBLE);
+            }
             String desc = program.description();
             heroSynopsis.setText(TextUtils.isEmpty(desc) ? context.getString(R.string.guide_no_description) : desc);
         } else {
-            heroMeta.setText(channel.name() + "   " + timeFormat.format(new Date(slot.start())) + " ~ "
-                    + timeFormat.format(new Date(slot.end())));
-            heroLiveTag.setVisibility(INVISIBLE);
+            heroMeta.setText(heading + timeFormat.format(new Date(cursor)));
+            heroLiveTag.setVisibility(GONE);
             heroSynopsis.setText(R.string.guide_no_epg_slot);
         }
     }
@@ -320,8 +370,8 @@ final class GuideGrid extends LinearLayout {
         return -1;
     }
 
-    private long currentHour() {
-        ZonedDateTime local = ZonedDateTime.now();
+    private long hourOf(long time) {
+        ZonedDateTime local = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault());
         return local.withMinute(0).withSecond(0).withNano(0).toInstant().toEpochMilli();
     }
 
@@ -335,12 +385,14 @@ final class GuideGrid extends LinearLayout {
         private final LruCache<ProgramTitle, StaticLayout> programTitles = new LruCache<>(96);
         private final RectF rect = new RectF();
         private final int titleLineHeight;
+        private final Drawable bell;
 
         private int scrollX = 0;
         private int scrollY = 0;
 
         MatrixView(Context context) {
             super(context);
+            bell = context.getDrawable(R.drawable.ic_reminder).mutate();
             textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             titlePaint.setTypeface(textPaint.getTypeface());
             titlePaint.setTextSize(style.dp(13));
@@ -426,7 +478,7 @@ final class GuideGrid extends LinearLayout {
                     if (bottomY < scrollY || topY > scrollY + (h - headerHeight)) continue;
 
                     boolean isFocused = (c == selectedChannelIndex && cursor >= slot.start() && cursor < slot.end());
-                    drawProgramCell(canvas, slot, colLeft, colRight, topY, bottomY, isFocused);
+                    drawProgramCell(canvas, channel, slot, colLeft, colRight, topY, bottomY, isFocused);
                 }
 
                 // 列间垂直分割线
@@ -536,7 +588,7 @@ final class GuideGrid extends LinearLayout {
             }
         }
 
-        private void drawProgramCell(Canvas canvas, Slot slot, float left, float right,
+        private void drawProgramCell(Canvas canvas, Channel channel, Slot slot, float left, float right,
                                      float top, float bottom, boolean isFocused) {
             float margin = style.dp(1.5f);
             rect.set(left + margin, top + margin, right - margin, bottom - margin);
@@ -557,10 +609,22 @@ final class GuideGrid extends LinearLayout {
             float visibleTop = Math.max(rect.top, scrollY);
             float visibleBottom = Math.min(rect.bottom, scrollY + getHeight() - headerHeight);
             float visibleHeight = visibleBottom - visibleTop;
+            if (visibleHeight < 1) return;
             int verticalPadding = visibleHeight < style.dp(28) ? style.dp(2) : style.dp(4);
             float contentTop = visibleTop + verticalPadding;
             float contentBottom = visibleBottom - verticalPadding;
             int titleWidth = (int) (rect.right - style.dp(6) - contentLeft);
+            if (slot.program() != null && slot.program().start() > now
+                    && reminders.contains(channel, slot.program())) {
+                int size = Math.min(style.dp(15), (int) visibleHeight);
+                int x = (int) contentLeft;
+                int y = (int) Math.min(contentTop, visibleBottom - size);
+                bell.setTint(isFocused ? 0xff995500 : TvStyle.GOLD_GUIDE);
+                bell.setBounds(x, y, x + size, y + size);
+                bell.draw(canvas);
+                contentLeft += size + style.dp(4);
+                titleWidth -= size + style.dp(4);
+            }
             boolean showLiveBadge = visibleHeight >= style.dp(46) && now >= slot.start() && now < slot.end();
             int badgeSpace = showLiveBadge ? style.dp(20) : 0;
             int maxLines = (int) ((contentBottom - contentTop - badgeSpace) / titleLineHeight);

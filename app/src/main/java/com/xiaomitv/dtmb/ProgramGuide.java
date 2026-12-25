@@ -52,6 +52,10 @@ final class ProgramGuide {
     private boolean active;
     private boolean closed;
     private boolean refreshPending;
+    // Worker thread only.
+    private List<Channel> historyLineup = Collections.emptyList();
+    private long lastFullQuery;
+    private boolean cachePublished;
 
     ProgramGuide(Context context, TvListings listings, Handler handler, Runnable onChange) {
         this.context = context;
@@ -224,10 +228,18 @@ final class ProgramGuide {
         try {
             signal.throwIfCanceled();
             long now = System.currentTimeMillis();
+            // Backfill on the first full query and on lineup changes, then poll a short overlap.
+            boolean backfill = !tuned && (!lineup.equals(historyLineup)
+                    || now - lastFullQuery > GuideTimeline.HOUR || now < lastFullQuery);
+            long from = now - (backfill ? GuideCache.HISTORY : GuideTimeline.HOUR);
             Map<String, List<Program>> programs = listings.programs(
-                    lineup, now, now + GuideCache.WINDOW, signal);
+                    lineup, from, now + GuideCache.WINDOW, signal);
             signal.throwIfCanceled();
-            cache.update(GuideCache.SYSTEM, programs, now);
+            if (cache.update(GuideCache.SYSTEM, programs, now)) cachePublished = false;
+            if (!tuned) {
+                historyLineup = lineup;
+                lastFullQuery = now;
+            }
             boolean currentFound = false;
             for (Channel channel : lineup) {
                 List<Program> rows = programs.getOrDefault(channel.guideKey(), Collections.emptyList());
@@ -242,17 +254,19 @@ final class ProgramGuide {
             }
             if (tuned) {
                 Channel channel = lineup.get(0);
-                List<Program> extra = mtk.read(channel, now, now + GuideCache.WINDOW, signal);
+                List<Program> extra = mtk.read(channel, now - GuideCache.HISTORY, now + GuideCache.WINDOW, signal);
                 signal.throwIfCanceled();
                 if (!extra.isEmpty()) {
-                    cache.update(GuideCache.MTK, Collections.singletonMap(channel.guideKey(), extra), now);
+                    if (cache.update(GuideCache.MTK, Collections.singletonMap(channel.guideKey(), extra), now)) {
+                        cachePublished = false;
+                    }
                     currentFound |= extra.stream().anyMatch(row -> row.start() <= now && now < row.end());
                 }
                 Log.d(TAG, "mtk_coverage channel=" + channel.id() + " rows=" + extra.size()
                         + " last_end=" + extra.stream().mapToLong(Program::end).max().orElse(0)
                         + " descriptions=" + extra.stream().filter(row -> !row.description().isEmpty()).count());
             }
-            publishCache();
+            if (!cachePublished) publishCache();
             return currentFound;
         } catch (OperationCanceledException ignored) {
             // A lifecycle change canceled the system query.
@@ -266,9 +280,11 @@ final class ProgramGuide {
         Map<String, List<Program>> data;
         try {
             data = cache.read(System.currentTimeMillis());
+            cachePublished = true;
         } catch (RuntimeException failure) {
             Log.w(TAG, "Cannot read cached guide", failure);
-            data = Collections.emptyMap();
+            cachePublished = false;
+            return;
         }
         Map<String, List<Program>> published = data;
         handler.post(() -> {

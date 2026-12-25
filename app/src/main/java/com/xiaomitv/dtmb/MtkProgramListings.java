@@ -23,7 +23,7 @@ final class MtkProgramListings {
         this.resolver = resolver;
     }
 
-    List<TvListings.Program> read(TvListings.Channel channel, long now, long until,
+    List<TvListings.Program> read(TvListings.Channel channel, long from, long until,
                                   CancellationSignal signal) {
         if (unavailable) return Collections.emptyList();
         try {
@@ -40,7 +40,7 @@ final class MtkProgramListings {
                 nativeId = cursor.getInt(1);
             }
             signal.throwIfCanceled();
-            Object result = events.invoke(service, nativeId, now / 1000, until / 1000);
+            Object result = events.invoke(service, nativeId, from / 1000, until / 1000);
             if (!(result instanceof List<?> rows)) return Collections.emptyList();
             List<TvListings.Program> programs = new ArrayList<>();
             for (Object row : rows) {
@@ -53,7 +53,7 @@ final class MtkProgramListings {
                         || length > Long.MAX_VALUE / 1000 - start) continue;
                 long end = (start + length) * 1000;
                 String name = (String) title.invoke(row);
-                if (start * 1000 >= until || end <= now || name == null || name.trim().isEmpty()) continue;
+                if (start * 1000 >= until || end <= from || name == null || name.trim().isEmpty()) continue;
                 String description = (String) extended.invoke(row);
                 if (description == null || description.trim().isEmpty()) description = (String) detail.invoke(row);
                 programs.add(new TvListings.Program(name.trim(), start * 1000, end, description));

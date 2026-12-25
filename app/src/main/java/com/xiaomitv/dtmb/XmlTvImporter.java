@@ -105,8 +105,7 @@ final class XmlTvImporter {
                         if (key == null) continue;
                         long start = time(parser.getAttributeValue(null, "start"), hongKongFeed);
                         long end = time(parser.getAttributeValue(null, "stop"), hongKongFeed);
-                        if (start == Long.MIN_VALUE || start >= now + GuideCache.WINDOW
-                                || end <= now || end <= start) continue;
+                        if (start == Long.MIN_VALUE || !GuideCache.inWindow(start, end, now)) continue;
                         Program program = readProgram(parser, start, end);
                         if (program.title().isEmpty()) continue;
                         if (++matchedPrograms > MAX_MATCHED_PROGRAMS) {

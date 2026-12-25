@@ -10,6 +10,30 @@
     <string name="action_import">匯入</string>
     <string name="action_later">稍後</string>
 
+    <string-array name="clock_positions">
+        <item>關閉</item>
+        <item>左上角</item>
+        <item>右上角</item>
+    </string-array>
+    <string name="option_clock">直播時鐘</string>
+    <string name="option_reminders">節目提醒</string>
+    <string name="reminder_count">待提醒 %1$d 個節目</string>
+    <string name="reminder_empty">在節目表中選取未播出的節目，按 OK 即可新增提醒。</string>
+    <string name="reminder_add">新增提醒</string>
+    <string name="reminder_cancel">取消提醒</string>
+    <string name="reminder_hint">OK 新增提醒</string>
+    <string name="reminder_set">已設提醒</string>
+    <string name="reminder_added">已新增提醒，將在開播前 1 分鐘提醒你</string>
+    <string name="reminder_at_start">已新增提醒，將在開播時提醒你</string>
+    <string name="reminder_removed">已取消提醒</string>
+    <string name="reminder_unavailable">此節目已無法新增提醒。</string>
+    <string name="reminder_due">節目開播提醒</string>
+    <string name="reminder_choose">節目開播提醒 · 選擇節目轉台</string>
+    <string name="reminder_stay">繼續收看目前頻道</string>
+    <string name="guide_day_hint">選單鍵 · 跳至日期</string>
+    <string name="guide_choose_day">跳至日期</string>
+    <string name="guide_now">回到目前時段</string>
+
     <!-- 語言設定 -->
     <string name="option_language">語言</string>
     <string name="language_dialog_title">選擇語言</string>
@@ -169,7 +193,7 @@
     <string name="xmltv_err_direct_https">請輸入可直接存取的 HTTPS 節目表網址。</string>
     <string name="xmltv_err_valid_https">請輸入有效的 HTTPS 節目表網址。</string>
     <string name="xmltv_err_no_picker">此電視沒有可用的系統檔案選擇器。</string>
-    <string name="xmltv_result_no_match">沒有符合未來 7 天的節目，請核對 XMLTV 頻道名稱與日期。</string>
+    <string name="xmltv_result_no_match">過去 14 天和未來 7 天內沒有符合的節目，請核對 XMLTV 頻道名稱與日期。</string>
     <string name="xmltv_result_imported">已匯入 %1$d 個頻道的節目表。</string>
     <string name="xmltv_result_failed">無法匯入節目表，請檢查網路、檔案或 HTTPS 網址。</string>
 
@@ -247,4 +271,22 @@
     <string name="help_key_menu">選單鍵</string>
     <string name="help_menu_full">音軌 / 字幕 / 畫質設定</string>
     <string name="help_menu_panel">開啟左側設定抽屜</string>
+    <string name="usage_title">使用統計</string>
+    <string name="usage_channel">頻道</string>
+    <string name="usage_day">日期</string>
+    <string name="usage_weekday">星期</string>
+    <string name="usage_hour">小時</string>
+    <string name="usage_state">使用狀態</string>
+    <string name="usage_live">直播收看</string>
+    <string name="usage_idle">其他前台使用</string>
+    <string name="usage_summary">前台使用  %1$s     ·     直播收看  %2$s</string>
+    <string name="usage_empty">目前篩選範圍內暫無記錄</string>
+    <string name="usage_error">無法讀取使用統計</string>
+    <string name="usage_hint">僅儲存在本機   ·   時長按時、分、秒顯示   ·   選取篩選項後按確認鍵切換</string>
+    <string-array name="usage_ranges">
+        <item>全部時間</item>
+        <item>今天</item>
+        <item>近 7 天</item>
+        <item>近 30 天</item>
+    </string-array>
 </resources>

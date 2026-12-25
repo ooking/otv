@@ -2,6 +2,9 @@ package com.xiaomitv.dtmb;
 
 import com.xiaomitv.dtmb.TvListings.Program;
 
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -15,6 +18,11 @@ final class GuideTimeline {
     record Slot(long start, long end, Program program) {}
 
     private GuideTimeline() {}
+
+    static long onDay(long cursor, LocalDate date, ZoneId zone, long earliest, long latest) {
+        long time = Instant.ofEpochMilli(cursor).atZone(zone).with(date).toInstant().toEpochMilli();
+        return Math.max(earliest, Math.min(time, latest - 1));
+    }
 
     // 获取在特定时间点包含的 Slot
     static Slot slotAt(List<Program> schedule, long time, long start, long end) {

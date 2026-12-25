@@ -12,6 +12,30 @@
     <string name="action_import">Import</string>
     <string name="action_later">Later</string>
 
+    <string-array name="clock_positions">
+        <item>Off</item>
+        <item>Top left</item>
+        <item>Top right</item>
+    </string-array>
+    <string name="option_clock">Playback clock</string>
+    <string name="option_reminders">Program reminders</string>
+    <string name="reminder_count">Scheduled: %1$d</string>
+    <string name="reminder_empty">Select an upcoming program in the guide and press OK to set a reminder.</string>
+    <string name="reminder_add">Set reminder</string>
+    <string name="reminder_cancel">Cancel reminder</string>
+    <string name="reminder_hint">OK · Set reminder</string>
+    <string name="reminder_set">Reminder set</string>
+    <string name="reminder_added">Reminder set for 1 minute before airtime</string>
+    <string name="reminder_at_start">Reminder set for airtime</string>
+    <string name="reminder_removed">Reminder canceled</string>
+    <string name="reminder_unavailable">This reminder can no longer be added.</string>
+    <string name="reminder_due">Program reminder</string>
+    <string name="reminder_choose">Program reminders · Select to switch</string>
+    <string name="reminder_stay">Keep watching</string>
+    <string name="guide_day_hint">Menu · Jump to date</string>
+    <string name="guide_choose_day">Jump to date</string>
+    <string name="guide_now">Back to now</string>
+
     <!-- Language Settings -->
     <string name="option_language">Language</string>
     <string name="language_dialog_title">Language</string>
@@ -171,7 +195,7 @@
     <string name="xmltv_err_direct_https">Please enter a directly accessible HTTPS guide URL.</string>
     <string name="xmltv_err_valid_https">Please enter a valid HTTPS guide URL.</string>
     <string name="xmltv_err_no_picker">No system file picker is available on this TV.</string>
-    <string name="xmltv_result_no_match">No programs matched for the next 7 days. Please check XMLTV channel names and dates.</string>
+    <string name="xmltv_result_no_match">No programs matched in the past 14 or next 7 days. Check the XMLTV channel names and dates.</string>
     <string name="xmltv_result_imported">Imported guide for %1$d channels.</string>
     <string name="xmltv_result_failed">Unable to import program guide. Please check your network, file, or HTTPS URL.</string>
 
@@ -249,4 +273,22 @@
     <string name="help_key_menu">Menu</string>
     <string name="help_menu_full">Audio / Subs / Picture</string>
     <string name="help_menu_panel">Open Settings drawer</string>
+    <string name="usage_title">Usage</string>
+    <string name="usage_channel">Channel</string>
+    <string name="usage_day">Date</string>
+    <string name="usage_weekday">Weekday</string>
+    <string name="usage_hour">Hour</string>
+    <string name="usage_state">Activity</string>
+    <string name="usage_live">Live TV</string>
+    <string name="usage_idle">Other foreground use</string>
+    <string name="usage_summary">OTV  %1$s     ·     Live TV  %2$s</string>
+    <string name="usage_empty">No usage for this selection yet</string>
+    <string name="usage_error">Unable to read usage data</string>
+    <string name="usage_hint">Stored on this TV only   ·   Hours : minutes : seconds   ·   Press OK to cycle filters</string>
+    <string-array name="usage_ranges">
+        <item>All time</item>
+        <item>Today</item>
+        <item>Last 7 days</item>
+        <item>Last 30 days</item>
+    </string-array>
 </resources>

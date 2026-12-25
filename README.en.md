@@ -11,7 +11,9 @@ The stock DTMB live TV app on Xiaomi TVs is overly bare-bones—it has an outdat
 Built on the native Android TV TIF framework, OTV talks directly to the TV's built-in tuner to deliver a clean, modern watching experience:
 
 - **Immersive Channel Bar**: Horizontal cards preview currently airing programs and progress bars for effortless zapping.
-- **Matrix Program Guide (EPG)**: Timeline + multi-channel grid with local caching and XMLTV import to fill in missing schedule data.
+- **Matrix Program Guide (EPG)** covers the past 14 days and the next 7 days when listings are available from the TV or an XMLTV import. Press Menu in the guide and select **Jump to date**.
+- **Program reminders** let you select upcoming programs with OK and manage multiple reminders in Settings. While watching another channel in OTV, you can switch channels from the prompt one minute before airtime.
+- **Playback clock** can be turned off or shown in either top corner from Settings.
 - **Channel Management & Sorting**: Reorder channels freely, favorite your go-to stations, and hide unwanted channels.
 - **Audio & Subtitle Controls**: Quickly switch audio tracks and broadcast subtitles, plus a built-in **Xiaomi Audio Compatibility** toggle to fix muted channels on Xiaomi firmware.
 

@@ -9,7 +9,6 @@ import android.database.sqlite.SQLiteOpenHelper;
 import com.xiaomitv.dtmb.TvListings.Program;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -18,14 +17,18 @@ import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 
 final class GuideCache extends SQLiteOpenHelper {
+    static final long HISTORY = TimeUnit.DAYS.toMillis(14);
     static final long WINDOW = TimeUnit.DAYS.toMillis(7);
     static final int SYSTEM = 0;
     static final int XMLTV = 1;
     static final int MTK = 2;
 
-    private static final int MAX_PROGRAMS = 2048;
     private static final Comparator<Program> BY_START = Comparator.comparingLong(Program::start)
             .thenComparingLong(Program::end).thenComparing(Program::title);
+
+    static boolean inWindow(long start, long end, long now) {
+        return end > start && end > now - HISTORY && start < now + WINDOW;
+    }
 
     GuideCache(Context context) {
         super(context, "programs.db", null, 2);
@@ -58,20 +61,33 @@ final class GuideCache extends SQLiteOpenHelper {
         return guide;
     }
 
-    void update(int source, Map<String, List<Program>> incoming, long now) {
+    boolean update(int source, Map<String, List<Program>> incoming, long now) {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
-            db.delete("guide", "ends_at<=?", new String[]{Long.toString(now)});
-            Map<String, List<Program>> previous = readSource(db, source, now);
+            boolean changed = db.delete("guide", "ends_at<=?",
+                    new String[]{Long.toString(now - HISTORY)}) > 0;
+            // Only rewrite the affected span. A short tuner refresh must leave history intact.
+            String overlap = "channel=? AND source=? AND ends_at>? AND starts_at<?";
             for (Map.Entry<String, List<Program>> entry : incoming.entrySet()) {
                 String channel = entry.getKey();
-                List<Program> old = previous.getOrDefault(channel, Collections.emptyList());
-                List<Program> updated = merge(old, entry.getValue());
+                List<Program> fresh = entry.getValue();
+                if (fresh.isEmpty()) continue;
+                long from = fresh.stream().mapToLong(Program::start).min().getAsLong();
+                long until = fresh.stream().mapToLong(Program::end).max().getAsLong();
+                String[] args = {channel, Integer.toString(source), Long.toString(from), Long.toString(until)};
+                List<Program> old = new ArrayList<>();
+                try (Cursor rows = db.query("guide", new String[]{"starts_at", "ends_at", "title", "description"},
+                        overlap, args, null, null, "starts_at")) {
+                    while (rows.moveToNext()) {
+                        old.add(new Program(rows.getString(2), rows.getLong(0), rows.getLong(1), rows.getString(3)));
+                    }
+                }
+                List<Program> updated = merge(old, fresh);
                 if (updated.equals(old)) continue;
 
-                db.delete("guide", "channel=? AND source=?",
-                        new String[]{channel, Integer.toString(source)});
+                changed = true;
+                db.delete("guide", overlap, args);
                 for (Program program : updated) {
                     ContentValues row = new ContentValues();
                     row.put("channel", channel);
@@ -84,6 +100,7 @@ final class GuideCache extends SQLiteOpenHelper {
                 }
             }
             db.setTransactionSuccessful();
+            return changed;
         } finally {
             db.endTransaction();
         }
@@ -93,7 +110,7 @@ final class GuideCache extends SQLiteOpenHelper {
         Map<String, List<Program>> result = new HashMap<>();
         try (Cursor rows = db.query("guide", new String[]{"channel", "starts_at", "ends_at", "title", "description"},
                 "source=? AND ends_at>? AND starts_at<?",
-                new String[]{Integer.toString(source), Long.toString(now),
+                new String[]{Integer.toString(source), Long.toString(now - HISTORY),
                         Long.toString(now + WINDOW)}, null, null, "channel, starts_at")) {
             while (rows.moveToNext()) {
                 result.computeIfAbsent(rows.getString(0), ignored -> new ArrayList<>())
@@ -104,7 +121,7 @@ final class GuideCache extends SQLiteOpenHelper {
     }
 
     // New or higher-priority rows replace overlapping slots, preserving non-overlapping coverage.
-    private static List<Program> merge(List<Program> cached, List<Program> fresh) {
+    static List<Program> merge(List<Program> cached, List<Program> fresh) {
         TreeMap<Long, Program> slots = new TreeMap<>();
         if (cached != null) {
             for (Program program : cached) slots.put(program.start(), program);
@@ -120,11 +137,7 @@ final class GuideCache extends SQLiteOpenHelper {
             slots.subMap(program.start(), true, program.end(), false).clear();
             slots.put(program.start(), program);
         }
-        List<Program> result = new ArrayList<>(Math.min(MAX_PROGRAMS, slots.size()));
-        for (Program program : slots.values()) {
-            if (result.size() == MAX_PROGRAMS) break;
-            result.add(program);
-        }
-        return result;
+        // The time window bounds retention. A row cap would drop upcoming short programs.
+        return new ArrayList<>(slots.values());
     }
 }
