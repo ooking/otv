@@ -81,4 +81,10 @@
     <string name="option_more">更多設定</string>
     <string name="exit_question">確定退出 OTV 嗎？</string>
     <string name="exit_app">退出</string>
+    <string name="ip_latency">節點延遲測試</string>
+    <string name="ip_latency_all">測試全部節點</string>
+    <string name="ip_latency_hint">HTTPS 204 · www.gstatic.com · 依延遲由低至高排列</string>
+    <string name="ip_latency_dns">網域解析失敗或位址受限</string>
+    <string name="ip_latency_tls">TLS 或憑證驗證失敗</string>
+    <string name="ip_latency_config">節點設定不相容</string>
 </resources>

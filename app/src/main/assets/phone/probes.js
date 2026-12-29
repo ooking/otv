@@ -2,9 +2,12 @@
 
 // One in-flight request per phone session. Reports stay in this page and contain no stream URLs.
 const probes = (() => {
-    const reports = new Map();
+    const reports = new Map(), nodeReports = new Map();
     let running, serial=Date.now();
     const errors = {
+        nodeMissing:'节点不在当前订阅中，请重新选择线路', nodeConfig:'节点参数或协议不兼容',
+        nodeDns:'电视无法解析节点域名', nodeBlocked:'节点域名没有可用的公网地址',
+        nodeDial:'代理连接失败，请检查节点地址、协议和认证', nodeTls:'节点证书校验失败，请检查电视时间和节点域名',
         downgrade:'已拦截从 HTTPS 跳转至 HTTP，请更换播放源',
         cleartext:'分片使用 HTTP，订阅未允许明文视频',
         bridge:'HTTP 转发不可用', proxy:'请检查代理开关和节点', timeout:'连接超时',
@@ -15,10 +18,10 @@ const probes = (() => {
     };
     const ms = value => value==null?'—':value+' ms';
     const category = a => a.ok?'ok':['unknown','encrypted'].includes(a.error)?'unknown':'failed';
-    const reason = a => a.code ? 'HTTP '+a.code+({401:' · 需要授权',403:' · 访问被拒',404:' · 地址不存在',429:' · 请求过多'}[a.code]||'')
+    const reason = a => a.error==='unexpected'?'预期 HTTP 204，收到 '+a.code:a.code ? 'HTTP '+a.code+({401:' · 需要授权',403:' · 访问被拒',404:' · 地址不存在',429:' · 请求过多'}[a.code]||'')
         : errors[a.error]||'检测未完成';
     const route = a => a.direct==null?'—':a.direct?'直连':a.node && a.node!=='proxy'?'代理 · '+a.node:'代理';
-    const label = item => item.channel ? item.channel.name+(item.channel.streams>1?' · 源 '+((item.answer?.source??item.source??0)+1):'')
+    const label = item => item.node ? item.node.name : item.channel ? item.channel.name+(item.channel.streams>1?' · 源 '+((item.answer?.source??item.source??0)+1):'')
         : item.feed.name+' · 订阅';
     const available = f => state.channels.filter(c=>c.feed===f.id && !c.hidden);
     const elapsed = a => a.ok ? ms(a.ms) : category(a)==='unknown'?'待确认':'失败';
@@ -36,10 +39,38 @@ const probes = (() => {
         }
         return items;
     }
+    const nodeNote='电视通过指定节点访问 https://www.gstatic.com/generate_204，计时到收到 HTTP 204，包含节点初始化、建连和 TLS 握手。测试站点可用不代表频道可播放。';
+    function nodeReport(feed) {
+        const report=nodeReports.get(feed.id);
+        return report?.items[0].feed.updated===feed.updated ? report : null;
+    }
+    function nodes(feed) {
+        const last=nodeReport(feed);
+        const answers=new Map(last?.items.map(i=>[i.node.value,i.answer]));
+        const search=el('input','search');
+        search.placeholder='搜索节点，点按单独测试';
+        const table=list();
+        const draw=()=>{
+            const query=search.value.trim().toLowerCase();
+            const matches=state.nodes.filter(n=>n.name.toLowerCase().includes(query));
+            table.replaceChildren(...matches.map(node=>{
+                const a=answers.get(node.value);
+                return row(node.name,a && !a.ok?reason(a):null,()=>run([{feed,node}]),a?elapsed(a):'测试');
+            }));
+            if (!matches.length) table.append(row('没有匹配的节点'));
+        };
+        search.oninput=draw;
+        draw();
+        const actions=[row('测试全部节点','逐个测试，可随时停止。',()=>run(state.nodes.map(node=>({feed,node}))),String(state.nodes.length),'tint')];
+        if (last) actions.push(row('查看上次结果','按延时排序，点按可设为默认线路。',()=>details(last)));
+        show('节点延时测试',null,null,list(...actions),foot(nodeNote),
+            foot(state.enabled?'检测不会更改播放线路。':'代理已关闭，测试仅临时使用指定节点，不会开启播放代理。'),search,table);
+    }
     function menu(feeds) {
         const f=feeds.length===1 ? feeds[0] : null;
         const proxy=feeds[0].proxy;
         const controls=[];
+        if (proxy && f?.active && state.nodes.length) controls.push(row('节点延时测试',null,()=>nodes(f),null,'tint'));
         if (!proxy) {
             const quick=plan(feeds,'quick');
             const count=quick.length-feeds.length;
@@ -89,6 +120,11 @@ const probes = (() => {
         return [timeText(r.at),'订阅 '+(a.ok?ms(a.first):reason(a)),sampleStats(channels)].filter(Boolean).join(' · ');
     }
     function saveReports(items) {
+        if (items[0]?.node) {
+            const done=items.filter(i=>i.answer);
+            if (done.length) nodeReports.set(done[0].feed.id,{items:done,at:Date.now()});
+            return;
+        }
         const groups=new Map();
         for (const item of items) {
             if (!item.answer) continue;
@@ -137,7 +173,8 @@ const probes = (() => {
             job.ticket=++serial;
             let answer;
             try {
-                answer=await api('probe',{ticket:job.ticket,feed:feed.id,updated:feed.updated,channel:channel?.id,source});
+                answer=await api('probe',{ticket:job.ticket,feed:feed.id,updated:feed.updated,channel:channel?.id,source,
+                    node:item.node?.name??item.via?.name,profile:item.profile?.id,profileUpdated:item.profile?.updated});
             } catch {
                 finish(job,'检测中断，请检查手机和电视的连接并刷新。');
                 return;
@@ -156,9 +193,9 @@ const probes = (() => {
     function resultRow(item,inspect,samples) {
         const a=item.answer;
         let desc=reason(a);
-        if (a.ok) desc=item.channel ? a.media+' · '+route(a) :
+        if (a.ok) desc=item.node?'HTTPS · 204':item.channel ? a.media+' · '+route(a) :
             a.count+(item.feed.proxy?' 个节点':' 个频道')+' · 首次响应 '+ms(a.first);
-        if (item.channel) desc=item.feed.name+' · '+desc;
+        if (item.channel) desc=item.feed.name+' · '+(item.via && !a.ok?item.via.name+' · ':'')+desc;
         else if (samples?.length) desc+=' · '+sampleStats(samples);
         const r=row(label(item),desc,inspect?()=>inspect(item):null,elapsed(a),'probe-'+category(a));
         return r;
@@ -166,7 +203,8 @@ const probes = (() => {
     function details(report,message='') {
         const {items,at}=report;
         const failed=items.filter(i=>!i.answer.ok).length;
-        const links=items.filter(i=>!i.channel);
+        const links=items.filter(i=>!i.channel && !i.node);
+        const testingNodes=!!items[0]?.node;
         const channels=items.filter(i=>i.channel);
         const samples=new Map(links.map(i=>[i.feed.id,[]]));
         for (const i of channels) samples.get(i.feed.id)?.push(i);
@@ -175,9 +213,10 @@ const probes = (() => {
             links.filter(i=>i.answer.ok).length+' / '+links.length));
         if (channels.length) overview.push(row('媒体数据通过','按耗时从短到长排列，未确认及失败项列在末尾。',null,
             channels.filter(i=>i.answer.ok).length+' / '+channels.length));
+        if (testingNodes) overview.push(row('节点可用','按延时从低到高排列，点按查看详情。',null,(items.length-failed)+' / '+items.length));
         if (failed) overview.push(row('重测未通过项',null,()=>run(items,true),String(failed),'tint'));
         const table=el('div','probe-results');
-        const sorted=channels.slice().sort((a,b)=>(a.answer.ok?a.answer.ms:Infinity)-(b.answer.ok?b.answer.ms:Infinity));
+        const sorted=(testingNodes?items:channels).slice().sort((a,b)=>(a.answer.ok?a.answer.ms:Infinity)-(b.answer.ok?b.answer.ms:Infinity));
         function draw(key) {
             const filtered=key==='all'?[...links,...sorted]:items.filter(i=>!i.answer.ok);
             const rows=list();
@@ -195,15 +234,32 @@ const probes = (() => {
         }
         draw('all');
         show('检测结果 · '+timeText(at),null,null,...(message?[foot(message)]:[]),list(...overview),table,
-            foot(channels.length?notes:'订阅解析通过仅代表配置可读取。'),
-            foot('上次订阅检测结果仅保留在当前页面，刷新页面后清除。'));
+            foot(testingNodes?nodeNote:channels.length?notes:'订阅解析通过仅代表配置可读取。'),
+            foot('检测结果仅保留在当前页面，刷新页面后清除。'));
         function inspect(item) {
             const {feed,channel,answer:a}=item;
             const lines=[row('检测线路',null,null,route(a)),row('首次响应',null,null,ms(a.first))];
+            if (item.node) {
+                if (!a.ok) lines.push(row('检测未通过',reason(a),null,ms(a.ms)));
+                const actions=[row('重测此节点',null,()=>run(items,false,item),null,'tint')];
+                if (state.channels.some(c=>!c.hidden && c.streams>0)) {
+                    actions.push(row('用此节点检测频道','读取频道媒体数据，不更改播放线路。',()=>
+                        selectChannel('选择 IPTV 频道',state.current,id=>{
+                            const channel=state.channels.find(c=>c.id===id);
+                            const sourceFeed=state.feeds.find(f=>f.id===channel.feed);
+                            run([{feed:sourceFeed,channel,via:item.node,profile:feed}]);
+                        },true)));
+                }
+                if (a.ok && state.enabled) actions.push(row('设为默认线路','单独指定过线路的订阅和频道仍使用原设置。',()=>
+                    save('route',{route:item.node.value}),null,'tint'));
+                if (!state.enabled) lines.push(row('播放代理已关闭','请先在 Clash 页面启用代理。'));
+                show(label(item),'返回',()=>details(report,message),list(...lines),list(...actions),foot(nodeNote));
+                return;
+            }
             if (a.ok) lines.push(row(channel?'读到媒体数据':'下载完成',null,null,ms(a.ms)));
             else lines.push(row('检测未通过',reason(a),null,ms(a.ms)));
             const actions=[row('重新检测此项',null,()=>run(items,false,item),null,'tint')];
-            if (channel && channel.streams>1 && item.source==null) {
+            if (channel && !item.via && channel.streams>1 && item.source==null) {
                 actions.push(row('比较备用播放源',null,()=>selected([channel])));
             }
             if (a.error==='changed') {
@@ -212,7 +268,7 @@ const probes = (() => {
             } else if (channel && !channel.hidden) {
                 if (item.source!=null && a.ok) actions.push(row('设为首选播放源','如果当前正在播放此频道，将重新连接。',()=>
                     save('channel',{id:channel.id,source:a.source,updated:feed.updated}),null,'tint'));
-                if (item.source==null) actions.push(row('在电视播放',null,()=>remote('select',channel.id),null,'tint'));
+                if (!item.via && item.source==null) actions.push(row('在电视播放',null,()=>remote('select',channel.id),null,'tint'));
                 actions.push(row('调整频道线路',null,()=>routes({id:channel.id,channel:true},channel.route)));
             } else if (!channel) actions.push(row('管理订阅',null,()=>manage(feed)));
             show(label(item),'返回',()=>details(report,message),list(...lines),list(...actions),
@@ -222,5 +278,5 @@ const probes = (() => {
     document.addEventListener('visibilitychange',()=>{
         if (document.hidden && running) finish(running,'页面已进入后台，检测已停止。');
     });
-    return {menu,selected,summary,stop,clear:()=>reports.clear()};
+    return {menu,nodes,selected,summary,stop,clear:()=>{ reports.clear(); nodeReports.clear(); }};
 })();

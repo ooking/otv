@@ -81,4 +81,10 @@
     <string name="option_more">More settings</string>
     <string name="exit_question">Exit OTV?</string>
     <string name="exit_app">Exit</string>
+    <string name="ip_latency">Node latency</string>
+    <string name="ip_latency_all">Test all nodes</string>
+    <string name="ip_latency_hint">HTTPS 204 · www.gstatic.com · Fastest first</string>
+    <string name="ip_latency_dns">DNS or restricted address</string>
+    <string name="ip_latency_tls">TLS or certificate failure</string>
+    <string name="ip_latency_config">Unsupported node configuration</string>
 </resources>

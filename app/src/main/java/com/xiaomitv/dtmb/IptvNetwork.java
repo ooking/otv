@@ -170,25 +170,42 @@ final class IptvNetwork {
         @Override public String toString() { return "OTV loopback"; }
     }
 
-    private Endpoint endpoint(String route) throws Exception {
+    static final class NodeFailure extends IOException {
+        NodeFailure(String reason) { super(reason); }
+    }
+
+    private Endpoint endpoint(String route, IptvStore.Feed probe) throws Exception {
         byte[] response;
         if (DIRECT.equals(route)) {
-            response = service().open(new byte[]{0}, "http-direct");
+            response = service().open(new byte[]{0}, "http-direct", false);
         } else {
-            IptvStore.Feed profile = activeProfile();
+            IptvStore.Feed profile = probe == null ? activeProfile() : probe;
             String name = label(route);
-            if (!enabled() || profile == null || !route.equals(node(profile,name))
-                    || !profile.nodes().contains(name)) throw new IOException();
-            synchronized (transfers) { response = service().open(profile.data(),name); }
+            if (profile == null || !profile.proxy() || !route.equals(node(profile,name))
+                    || !profile.nodes().contains(name)) throw new NodeFailure("nodeMissing");
+            if (probe == null && !enabled()) throw new NodeFailure("proxy");
+            if (probe != null && probe != activeProfile()) throw new NodeFailure("changed");
+            synchronized (transfers) { response = service().open(profile.data(),name,probe != null); }
         }
         if (response == null) throw new IOException();
         JSONArray result = new JSONArray(new String(response, StandardCharsets.UTF_8));
+        if (result.length()==1) throw new NodeFailure(result.getString(0));
         return new Endpoint(result.getInt(0),result.getString(1));
     }
 
     OkHttpClient client(String route, boolean http) throws Exception {
+        return client(route,http,null,false);
+    }
+
+    OkHttpClient probeClient(IptvStore.Feed profile,String name,boolean http,boolean latency) throws Exception {
+        return client(node(profile,name),http,profile,latency).newBuilder()
+                .connectionPool(new okhttp3.ConnectionPool(0,1,TimeUnit.SECONDS))
+                .retryOnConnectionFailure(false).build();
+    }
+
+    private OkHttpClient client(String route, boolean http, IptvStore.Feed probe,boolean latency) throws Exception {
         boolean direct = DIRECT.equals(route);
-        Endpoint local = direct && !http ? null : endpoint(route);
+        Endpoint local = direct && !http ? null : endpoint(route,probe);
         OkHttpClient.Builder builder = base.newBuilder().followRedirects(false);
         if (local != null) {
             builder.dns(host -> {
@@ -218,7 +235,7 @@ final class IptvNetwork {
                 }
                 Response response = chain.proceed(wire).newBuilder().request(request).build();
                 String location = response.header("Location");
-                if (!response.isRedirect() || location == null) return response;
+                if (latency || !response.isRedirect() || location == null) return response;
                 response.close();
                 HttpUrl next = request.url().resolve(location);
                 if (next != null && request.url().isHttps() && !next.isHttps()) throw new InsecureRedirect();

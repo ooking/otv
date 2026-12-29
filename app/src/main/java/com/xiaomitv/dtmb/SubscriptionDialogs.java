@@ -64,6 +64,9 @@ final class SubscriptionDialogs {
                 changed.run();
                 list(true);
             });
+            var active = catalog.network.activeProfile();
+            if (active != null && !active.nodes().isEmpty())
+                menu.add(str(R.string.ip_latency),() -> latency(active));
             menu.add(str(R.string.ip_default) + " · " + label(prefs.getString("route_default", IptvNetwork.AUTO)),
                     () -> route("route_default"));
         }
@@ -83,6 +86,16 @@ final class SubscriptionDialogs {
             for (IptvStore.Feed f : catalog.feeds()) if (f.enabled() && f.proxy() == proxy) catalog.update(f,true);
         });
         menu.show(str(proxy ? R.string.ip_proxy : R.string.ip_feeds));
+    }
+
+    private void latency(IptvStore.Feed feed) {
+        Menu menu = new Menu();
+        Consumer<List<String>> start = nodes -> probeDialog =
+                new NodeLatencyDialog(context,catalog.network,feed).show(nodes);
+        menu.add(str(R.string.ip_latency_all),() -> start.accept(feed.nodes()));
+        for (String name : feed.nodes())
+            menu.add(name,() -> start.accept(java.util.Collections.singletonList(name)));
+        menu.show(str(R.string.ip_latency) + " · www.gstatic.com");
     }
 
     private void manage(IptvStore.Feed feed) {

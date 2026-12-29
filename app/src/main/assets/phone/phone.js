@@ -249,7 +249,9 @@ function feeds(proxy) {
     const active = sources.find(f => f.active);
     if (proxy && active) {
         const control = toggle('启用代理',state.enabled,enabled => save('proxy',{id:active.id,enabled}));
-        content.append(list(control.label,row('默认播放线路',active.name,()=>routes({},state.route),routeName(state.route))),
+        const controls=list(control.label,row('默认播放线路',active.name,()=>routes({},state.route),routeName(state.route)));
+        if (state.nodes.length) controls.append(row('节点延时测试','单测或批量测试，按延时排序',()=>probes.nodes(active),state.nodes.length+' 个','tint'));
+        content.append(controls,
             foot('只用于 OTV 的网络请求，不改变电视上其他应用的网络。'));
     }
     const enabled=sources.filter(f=>f.enabled);

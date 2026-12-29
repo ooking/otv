@@ -125,13 +125,13 @@ function reminderList() {
         },foot('勾选需要取消的节目，然后点移除。'),list(...controls));
     },'正在读取提醒…');
 }
-function selectChannel(text,current,choose) {
+function selectChannel(text,current,choose,iptvOnly=false) {
     const input=el('input','search'), results=list();
     input.type='search';
     input.placeholder='搜索频道名称或台号';
     function fill() {
         const q=input.value.trim().toLowerCase();
-        const matches=state.channels.filter(c=>!c.hidden && (c.name+' '+c.number).toLowerCase().includes(q));
+        const matches=state.channels.filter(c=>!c.hidden && (!iptvOnly || c.streams>0) && (c.name+' '+c.number).toLowerCase().includes(q));
         results.replaceChildren(...matches.slice(0,80).map(c=>row(c.number+'  '+c.name,c.feed==='0'?'DTMB':c.group,
             ()=>choose(c.id),current===c.id?'✓':'')));
         if (matches.length>80) results.append(row('继续输入缩小范围'));

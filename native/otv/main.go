@@ -8,8 +8,10 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -18,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -34,11 +37,12 @@ type endpoint struct {
 	port       int
 	proxy      M.Proxy
 	server     *http.Server
-	used       time.Time
+	used       atomic.Int64
 }
 
 var lock sync.Mutex
 var endpoints []*endpoint
+var probes []*endpoint
 
 func init() { logging.SetLevel(logging.SILENT) }
 
@@ -105,7 +109,7 @@ func output(v any) *C.char {
 }
 
 //export OTV
-func OTV(data *C.char, size C.int, target *C.char, length C.int) (out *C.char) {
+func OTV(data *C.char, size C.int, target *C.char, length C.int, probe C.int) (out *C.char) {
 	defer func() {
 		if recover() != nil {
 			out = nil
@@ -116,9 +120,14 @@ func OTV(data *C.char, size C.int, target *C.char, length C.int) (out *C.char) {
 	raw := C.GoBytes(unsafe.Pointer(data), size)
 	name := C.GoStringN(target, length)
 	key := sha256.Sum256(raw)
-	for _, e := range endpoints {
+	// A sweep must never evict a player or a playlist download.
+	pool, limit := &endpoints, 8
+	if probe != 0 {
+		pool, limit = &probes, 2
+	}
+	for _, e := range *pool {
 		if e.key == key && e.name == name {
-			e.used = time.Now()
+			e.used.Store(time.Now().UnixNano())
 			return output([]any{e.port, e.auth})
 		}
 	}
@@ -129,39 +138,41 @@ func OTV(data *C.char, size C.int, target *C.char, length C.int) (out *C.char) {
 			return output(names)
 		}
 		if nodes[name] == nil {
-			return nil
+			return output([]string{"nodeMissing"})
 		}
 		// Keep the node endpoint public, and dial exactly the IP that passed screening.
 		node := nodes[name]
 		host := node["server"].(string)
+		preserveAuthority(node, host)
 		if _, err := netip.ParseAddr(host); err != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
 			addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 			if err != nil || len(addresses) == 0 {
-				return nil
+				return output([]string{"nodeDns"})
 			}
-			ip := addresses[0].Unmap()
+			var ip netip.Addr
 			for _, addr := range addresses {
-				if !validHost(addr.Unmap().String()) {
-					return nil
+				addr = addr.Unmap()
+				if !validHost(addr.String()) {
+					continue
 				}
-				if addr.Unmap().Is4() {
-					ip = addr.Unmap()
+				if !ip.IsValid() || addr.Is4() {
+					ip = addr
 				}
+				if ip.Is4() {
+					break
+				}
+			}
+			if !ip.IsValid() {
+				return output([]string{"nodeBlocked"})
 			}
 			node["server"] = ip.String()
-			if node["sni"] == nil {
-				node["sni"] = host
-			}
-			if node["servername"] == nil {
-				node["servername"] = host
-			}
 		}
 		var err error
 		proxy, err = adapter.ParseProxy(node)
 		if err != nil {
-			return nil
+			return output([]string{"nodeConfig"})
 		}
 	}
 	token := make([]byte, 24)
@@ -179,19 +190,21 @@ func OTV(data *C.char, size C.int, target *C.char, length C.int) (out *C.char) {
 		return nil
 	}
 	auth := "Basic " + base64.StdEncoding.EncodeToString([]byte("otv:"+base64.RawURLEncoding.EncodeToString(token)))
-	e := &endpoint{key: key, name: name, proxy: proxy, auth: auth, port: ln.Addr().(*net.TCPAddr).Port, used: time.Now()}
+	e := &endpoint{key: key, name: name, proxy: proxy, auth: auth, port: ln.Addr().(*net.TCPAddr).Port}
+	e.used.Store(time.Now().UnixNano())
 	e.server = &http.Server{Handler: e, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 20 * time.Second, MaxHeaderBytes: 32768}
-	if len(endpoints) >= 8 {
+	if len(*pool) >= limit {
 		i := 0
-		for j, old := range endpoints {
-			if old.used.Before(endpoints[i].used) {
+		for j, old := range *pool {
+			if old.used.Load() < (*pool)[i].used.Load() {
 				i = j
 			}
 		}
-		endpoints[i].close()
-		endpoints = append(endpoints[:i], endpoints[i+1:]...)
+		(*pool)[i].close()
+		(*pool)[i] = e
+	} else {
+		*pool = append(*pool, e)
 	}
-	endpoints = append(endpoints, e)
 	go e.server.Serve(ln)
 	return output([]any{e.port, auth})
 }
@@ -211,6 +224,10 @@ func StopOTV() {
 		e.close()
 	}
 	endpoints = nil
+	for _, e := range probes {
+		e.close()
+	}
+	probes = nil
 }
 
 func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -247,9 +264,7 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		meta.Host = ""
 		meta.DstIP = ip.Unmap()
 	}
-	lock.Lock()
-	e.used = time.Now()
-	lock.Unlock()
+	e.used.Store(time.Now().UnixNano())
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	var conn net.Conn
@@ -276,7 +291,16 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		conn, err = e.proxy.DialContext(ctx, meta)
 	}
 	if err != nil {
-		w.WriteHeader(502)
+		var cert *tls.CertificateVerificationError
+		var timeout net.Error
+		switch {
+		case errors.As(err, &cert):
+			w.WriteHeader(526)
+		case errors.As(err, &timeout) && timeout.Timeout():
+			w.WriteHeader(504)
+		default:
+			w.WriteHeader(502)
+		}
 		return
 	}
 	defer conn.Close()

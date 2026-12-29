@@ -26,12 +26,26 @@ final class IptvProbe {
     private final IptvStore.Feed feed;
     private final Channel channel;
     private final int source;
+    private final String node;
+    private final IptvStore.Feed profile;
     final long ticket;
     private volatile boolean cancelled;
     private volatile Call active;
     private long start, deadline;
 
     IptvProbe(IptvNetwork network, IptvStore.Feed feed, Channel channel, int source, long ticket) {
+        this(network,feed,channel,source,ticket,null,null);
+    }
+
+    static IptvProbe node(IptvNetwork network, IptvStore.Feed feed, String node, long ticket) {
+        if (!feed.proxy() || !feed.nodes().contains(node)) throw new IllegalArgumentException();
+        return new IptvProbe(network,feed,null,0,ticket,feed,node);
+    }
+
+    IptvProbe(IptvNetwork network, IptvStore.Feed feed, Channel channel, int source,
+              long ticket, IptvStore.Feed profile, String node) {
+        this.profile = profile;
+        this.node = node;
         if (feed == null || (channel != null && (!channel.iptv() || !feed.enabled() ||
                 feed.id()!=channel.feed() || source<0 || source>=channel.streams().size()))) {
             throw new IllegalArgumentException();
@@ -51,20 +65,23 @@ final class IptvProbe {
 
     JSONObject run() throws Exception {
         JSONObject result = new JSONObject();
-        String route = feed.proxy() ? IptvNetwork.DIRECT :
+        String route = node != null ? IptvNetwork.node(profile,node) : feed.proxy() ? IptvNetwork.DIRECT :
                 network.routes(feed.id(),channel == null ? 0 : channel.id()).get(0);
         boolean direct = IptvNetwork.DIRECT.equals(route);
         result.put("direct",direct);
         if (!direct) result.put("node",IptvNetwork.label(route));
         if (channel != null) result.put("source",source);
         start = SystemClock.elapsedRealtime();
-        deadline = start + (channel == null ? 15000 : 8000);
+        deadline = start + (node == null && channel == null ? 15000 : 8000);
         try {
             checkTime();
             OkHttpClient client;
-            try { client = network.client(route,channel != null && feed.http()); }
+            try { client = node == null ? network.client(route,channel != null && feed.http())
+                    : network.probeClient(profile,node,channel != null && feed.http(),channel == null); }
+            catch (IptvNetwork.NodeFailure failed) { throw new Failure(failed.getMessage()); }
             catch (Exception unavailable) { throw new Failure(direct ? "bridge" : "proxy"); }
-            if (channel == null) subscription(client,result);
+            if (node != null && channel == null) latency(client,result);
+            else if (channel == null) subscription(client,result);
             else stream(client,result);
         } catch (Failure e) {
             result.put("error",e.getMessage());
@@ -77,7 +94,16 @@ final class IptvProbe {
         } catch (IptvNetwork.InsecureRedirect blocked) {
             result.put("error","downgrade");
         } catch (IOException unavailable) {
-            result.put("error","network");
+            // OkHttp reports tunnel rejection before a Response exists. Do not expose raw URLs or errors.
+            String detail = unavailable.getMessage();
+            String reason = "network";
+            if (!direct && detail != null && detail.contains("CONNECT: ")) {
+                if (detail.endsWith("526")) reason = "nodeTls";
+                else if (detail.endsWith("504")) reason = "timeout";
+                else if (detail.endsWith("502")) reason = "nodeDial";
+                else if (detail.endsWith("407")) reason = "bridge";
+            }
+            result.put("error",reason);
         } finally {
             active = null;
         }
@@ -113,6 +139,17 @@ final class IptvProbe {
             throw new Failure("http");
         }
         return response;
+    }
+
+    private void latency(OkHttpClient client, JSONObject result) throws Exception {
+        // Same authenticated CONNECT tunnel as playback, no user-supplied target or direct fallback.
+        try (Response response = open(client,HttpUrl.get("https://www.gstatic.com/generate_204"),result)) {
+            if (response.code()!=204) {
+                result.put("code",response.code());
+                throw new Failure("unexpected");
+            }
+            result.put("ok",true).put("ms",result.getLong("first"));
+        }
     }
 
     private void subscription(OkHttpClient client, JSONObject result) throws Exception {

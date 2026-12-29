@@ -292,9 +292,17 @@ final class PhoneCenter {
             long id = Long.parseLong(cmd.getString("channel"));
             for (Channel c : all) if (c.id()==id) { channel=c; break; }
         }
-        if (feed == null || cmd.getLong("updated") != feed.updated()
-                || (cmd.has("channel") && (channel == null || channel.feed()!=feed.id()
-                || !feed.enabled() || channel.streams().isEmpty()))) {
+        String node = cmd.has("node") ? cmd.getString("node") : null;
+        var profile = catalog.network.activeProfile();
+        boolean staleNode = node != null && (profile == null || !profile.nodes().contains(node));
+        if (node != null && !staleNode) {
+            staleNode = channel == null ? feed != profile
+                    : !Long.toString(profile.id()).equals(cmd.optString("profile"))
+                    || profile.updated()!=cmd.optLong("profileUpdated",-1);
+        }
+        boolean staleChannel = cmd.has("channel") && (channel == null || feed == null
+                || channel.feed()!=feed.id() || !feed.enabled() || channel.streams().isEmpty());
+        if (feed == null || cmd.getLong("updated") != feed.updated() || staleNode || staleChannel) {
             result.complete(new JSONObject().put("error","changed"));
             return;
         }
@@ -303,7 +311,8 @@ final class PhoneCenter {
             int preferred = prefs.getInt("source_"+channel.id(),0) % channel.streams().size();
             source = cmd.optInt("source",preferred);
         }
-        IptvProbe job = new IptvProbe(catalog.network,feed,channel,source,cmd.getLong("ticket"));
+        long ticket = cmd.getLong("ticket");
+        IptvProbe job = new IptvProbe(catalog.network,feed,channel,source,ticket,profile,node);
         probing = job;
         worker.execute(() -> {
             try {
