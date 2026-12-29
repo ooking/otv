@@ -56,8 +56,8 @@
     <string name="option_channel_manager">Channel Manager (Sort &amp; Hide)</string>
     <string name="option_grant_listings_permission">Grant TV Listings Permission</string>
     <string name="option_open_app_settings">Open App Permission Settings</string>
-    <string name="option_xiaomi_scan">Scan Channels in Xiaomi Live TV</string>
-    <string name="option_xiaomi_scan_summary">Open DTMB TV, then press Menu to scan</string>
+    <string name="option_xiaomi_scan">Scan Broadcast Channels</string>
+    <string name="option_xiaomi_scan_summary">Open TV tuner setup to scan live channels</string>
     <string name="option_import_xmltv">Import XMLTV Guide</string>
     <string name="option_audio_diagnostics">Audio Diagnostics</string>
     <string name="option_xiaomi_audio_on">Xiaomi Audio Compatibility · On</string>
@@ -72,9 +72,9 @@
     <string name="about_label_license">License</string>
     <string name="about_value_license">OTV · MIT  /  Mihomo · GPLv3</string>
     <string name="about_label_platform">Architecture</string>
-    <string name="about_value_platform">Android TV Input Framework (TIF) · DTMB</string>
+    <string name="about_value_platform">Android TV (TIF) · Live TV &amp; IPTV</string>
     <string name="about_label_features">Highlights</string>
-    <string name="about_value_features">Channel Bar · Matrix EPG / XMLTV · Audio &amp; Subs · Xiaomi Audio</string>
+    <string name="about_value_features">Channel Bar · Matrix EPG / XMLTV · Audio &amp; Subs · Multi-TV Support</string>
     <string name="about_copyright">© 2026 ooking · Open Source Software</string>
 
     <!-- Channel Sidebar & Empty States -->
@@ -89,9 +89,9 @@
     <string name="sidebar_on_air">On Air</string>
     <string name="sidebar_no_program">No program info</string>
     <string name="empty_loading_channels">Loading channels…</string>
-    <string name="empty_no_tuner">MediaTek tuner input not found on this Xiaomi TV.</string>
+    <string name="empty_no_tuner">No built-in TV tuner found (IPTV playlists remain available).</string>
     <string name="empty_no_permission">TV Listings permission is required to read your channels.</string>
-    <string name="empty_no_dtmb_channels">No readable DTMB channels found. Please scan channels in Xiaomi Live TV first, then return to OTV.</string>
+    <string name="empty_no_dtmb_channels">No readable broadcast TV channels found. Please scan channels in your TV\'s built-in Live TV app, then return to OTV.</string>
     <string name="empty_listings_unreadable">Unable to read system channel data. Please check TV Listings permission and try again.</string>
     <string name="status_channel_load_failed">Failed to load channels. Reopen OTV to retry.</string>
     <string name="empty_all_hidden">All channels are hidden. Restore them in Channel Manager.</string>
@@ -99,7 +99,8 @@
     <string name="empty_action_show_all_channels">Show All Channels</string>
     <string name="empty_action_retry">Retry</string>
     <string name="scan_prompt_title">No TV Channels Found</string>
-    <string name="scan_prompt_msg">No DTMB channels detected yet. Please scan channels in the built-in Xiaomi Live TV app, then press Back to return to OTV.</string>
+    <string name="scan_prompt_msg">No broadcast TV channels detected yet. Please scan channels in your TV\'s built-in Live TV app, then press Back to return to OTV.</string>
+    <string name="digit_channel_not_found">Channel %1$s not found</string>
     <string name="app_settings_unavailable">System App Info is unavailable on this TV. Please grant TV Listings permission manually in system Settings.</string>
     <string name="default_channel_name">Channel %1$d</string>
 
@@ -202,8 +203,8 @@
     <!-- Xiaomi Settings & Diagnostics -->
     <string name="xiaomi_av_standard">Standard Sound</string>
     <string name="xiaomi_av_dolby">Dolby Sound</string>
-    <string name="xiaomi_av_unavailable">This entry is not exposed by the firmware. Please open %1$s in the built-in Live TV app.</string>
-    <string name="xiaomi_scan_unavailable">This firmware cannot open DTMB directly. Please switch to the DTMB input source and press Menu to scan. OTV will load channels automatically when you return.</string>
+    <string name="xiaomi_av_unavailable">This entry is not exposed by the system. Please open %1$s in your TV Settings.</string>
+    <string name="xiaomi_scan_unavailable">This TV firmware cannot open channel scan directly. Please scan channels in your TV\'s built-in Live TV app, and OTV will load them automatically when you return.</string>
     <string name="xiaomi_audio_title">Xiaomi Audio Compatibility</string>
     <string name="xiaomi_audio_msg">For Xiaomi / Redmi TVs where DTMB has video but no sound. Controls TV input audio based on audio focus and media mute state during playback.</string>
     <string name="diag_retry_audio">Retry Audio</string>
@@ -222,7 +223,7 @@
     <string name="playback_video_ready">Video ready</string>
     <string name="playback_tuning">Switching channel…</string>
     <string name="playback_connecting">Connecting to live signal…</string>
-    <string name="playback_weak_signal">Weak DTMB signal</string>
+    <string name="playback_weak_signal">Weak broadcast signal</string>
     <string name="playback_buffering">Waiting for live signal…</string>
     <string name="playback_audio_only">Audio-only program</string>
     <string name="playback_insufficient_resource">Insufficient tuner resources. Close other TV apps and retry.</string>
@@ -243,7 +244,7 @@
 
     <!-- Remote Control Guide -->
     <string name="help_dialog_title">Remote Control Guide</string>
-    <string name="help_dialog_subtitle">Press D-pad or Menu to highlight keys · Press OK or Back to close</string>
+    <string name="help_dialog_subtitle">D-pad/Menu highlights keys · Long-press OK for Settings · Number keys jump · OK/Back closes</string>
     <string name="help_badge_channel">Zapping</string>
     <string name="help_badge_info">Details</string>
     <string name="help_badge_guide">EPG Guide</string>

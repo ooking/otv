@@ -54,8 +54,8 @@
     <string name="option_channel_manager">頻道管理（排序與隱藏）</string>
     <string name="option_grant_listings_permission">授予電視節目權限</string>
     <string name="option_open_app_settings">開啟應用程式權限設定</string>
-    <string name="option_xiaomi_scan">前往小米直播搜台</string>
-    <string name="option_xiaomi_scan_summary">開啟地面數碼電視後，按選單鍵選擇搜台</string>
+    <string name="option_xiaomi_scan">前往電視搜台</string>
+    <string name="option_xiaomi_scan_summary">開啟電視內建直播或調諧器設定進行搜台</string>
     <string name="option_import_xmltv">匯入 XMLTV 節目表</string>
     <string name="option_audio_diagnostics">音訊診斷</string>
     <string name="option_xiaomi_audio_on">小米音訊相容 · 開啟</string>
@@ -70,9 +70,9 @@
     <string name="about_label_license">開源授權</string>
     <string name="about_value_license">OTV · MIT  /  Mihomo · GPLv3</string>
     <string name="about_label_platform">技術架構</string>
-    <string name="about_value_platform">Android TV Input Framework (TIF) · DTMB</string>
+    <string name="about_value_platform">Android TV (TIF) · 廣播電視 &amp; IPTV</string>
     <string name="about_label_features">核心特色</string>
-    <string name="about_value_features">沉浸式頻道列 · 矩陣 EPG / XMLTV · 音軌字幕 · 小米音訊相容</string>
+    <string name="about_value_features">沉浸式頻道列 · 矩陣 EPG / XMLTV · 音軌字幕 · 多品牌電視相容</string>
     <string name="about_copyright">© 2026 ooking · 開源免費軟體</string>
 
     <!-- 頻道列與空狀態 -->
@@ -87,9 +87,9 @@
     <string name="sidebar_on_air">正在播出</string>
     <string name="sidebar_no_program">暫無節目資料</string>
     <string name="empty_loading_channels">正在讀取頻道…</string>
-    <string name="empty_no_tuner">未發現小米電視的 MediaTek 調諧器輸入。</string>
+    <string name="empty_no_tuner">未發現可用的內建電視調諧器（仍可透過 IPTV 訂閱觀看）。</string>
     <string name="empty_no_permission">需要「電視節目」權限才能讀取頻道清單。</string>
-    <string name="empty_no_dtmb_channels">沒有可讀取的 DTMB 頻道。請先在小米電視內建的直播應用程式中搜台，返回後會自動讀取頻道。</string>
+    <string name="empty_no_dtmb_channels">沒有可讀取的廣播電視頻道。請先在電視內建的直播應用程式中搜台，返回後會自動讀取頻道。</string>
     <string name="empty_listings_unreadable">系統頻道資料無法讀取，請檢查電視節目權限後重試。</string>
     <string name="status_channel_load_failed">頻道讀取失敗，重新進入 OTV 可重試</string>
     <string name="empty_all_hidden">所有頻道均已隱藏，可在「頻道管理」中恢復顯示。</string>
@@ -97,7 +97,8 @@
     <string name="empty_action_show_all_channels">查看全部頻道</string>
     <string name="empty_action_retry">重新讀取</string>
     <string name="scan_prompt_title">未發現電視頻道</string>
-    <string name="scan_prompt_msg">尚未偵測到地面數碼電視頻道。請前往小米電視內建的直播應用程式完成搜台，完成後按返回鍵回到 OTV 即可自動載入頻道。</string>
+    <string name="scan_prompt_msg">尚未偵測到廣播電視頻道。請前往電視內建的直播應用程式完成搜台，完成後按返回鍵回到 OTV 即可自動載入頻道。</string>
+    <string name="digit_channel_not_found">找不到 %1$s 號頻道</string>
     <string name="app_settings_unavailable">此電視未提供系統應用程式詳情頁，請從電視系統設定中手動授予電視節目權限。</string>
     <string name="default_channel_name">頻道 %1$d</string>
 
@@ -200,8 +201,8 @@
     <!-- 小米電視設定與診斷 -->
     <string name="xiaomi_av_standard">一般音效</string>
     <string name="xiaomi_av_dolby">杜比音效</string>
-    <string name="xiaomi_av_unavailable">目前系統未開放此入口，請在電視內建的直播應用程式中開啟%1$s。</string>
-    <string name="xiaomi_scan_unavailable">此韌體無法直接開啟地面數碼電視。請從電視的輸入源進入地面數碼電視，按選單鍵選擇搜台。回到 OTV 後會自動讀取頻道。</string>
+    <string name="xiaomi_av_unavailable">目前電視系統未開放此入口，請在電視系統設定中開啟%1$s。</string>
+    <string name="xiaomi_scan_unavailable">目前電視韌體無法直接開啟搜台介面。請從電視輸入源或內建直播應用程式中完成搜台，回到 OTV 後會自動讀取頻道。</string>
     <string name="xiaomi_audio_title">小米音訊相容</string>
     <string name="xiaomi_audio_msg">用於小米／紅米電視 DTMB 有畫面但無聲的情況。播放時依音訊焦點與媒體靜音狀態控制電視輸入音訊。</string>
     <string name="diag_retry_audio">重試音訊</string>
@@ -220,7 +221,7 @@
     <string name="playback_video_ready">畫面已就緒</string>
     <string name="playback_tuning">正在切換頻道…</string>
     <string name="playback_connecting">正在連線直播訊號…</string>
-    <string name="playback_weak_signal">DTMB 訊號較弱</string>
+    <string name="playback_weak_signal">廣播訊號較弱</string>
     <string name="playback_buffering">正在等待直播訊號…</string>
     <string name="playback_audio_only">目前為純音訊節目</string>
     <string name="playback_insufficient_resource">調諧器資源不足，請關閉其他直播應用程式後重試</string>
@@ -241,7 +242,7 @@
 
     <!-- 遙控器按鍵說明 -->
     <string name="help_dialog_title">遙控器按鍵說明</string>
-    <string name="help_dialog_subtitle">按方向鍵或選單鍵可聯動高亮對應按鍵 · 按 OK 鍵或返回鍵關閉</string>
+    <string name="help_dialog_subtitle">按方向鍵或選單鍵高亮按鍵 · 長按 OK 開啟設定 · 支援數字鍵直選 · 按 OK/返回關閉</string>
     <string name="help_badge_channel">轉台與導覽</string>
     <string name="help_badge_info">節目詳情</string>
     <string name="help_badge_guide">電子節目表</string>

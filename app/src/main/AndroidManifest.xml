@@ -1,10 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-feature android:name="android.software.leanback" android:required="true" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.software.live_tv" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.INTERNET" />
     <queries>
+        <intent>
+            <action android:name="android.media.tv.TvInputService" />
+        </intent>
         <package android:name="com.xiaomi.mitv.settings" />
         <package android:name="com.xiaomi.mitv.tvplayer" />
         <package android:name="com.mediatek.tvinput" />

@@ -76,8 +76,8 @@ final class TrackLabels {
                 default -> "";
             };
         }
-        // 非 MTK 固件缺少 key_AudioFormt 时，仅对标准声道数兜底，避免展示固件内部枚举值
-        if (extra == null) {
+        // 非 MTK 固件缺少 key_AudioFormt 时，仅对标准声道数兜底，避免展示 MTK 固件内部枚举值
+        if (extra == null || !extra.containsKey("key_AudioEncodeType")) {
             int channels = track.getAudioChannelCount();
             if (channels == 1) return context.getString(R.string.track_format_mono);
             if (channels == 2) return context.getString(R.string.track_format_stereo);

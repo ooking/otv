@@ -51,7 +51,7 @@ final class ChannelManageDialog extends Dialog {
     ChannelManageDialog(Context context, TvStyle style, List<Channel> allChannels,
                         Set<String> hiddenChannels, Set<String> favoriteChannels,
                         long playingId, Listener listener) {
-        super(context, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+        super(context, android.R.style.Theme_Material_Dialog_NoActionBar);
         this.style = style;
         this.listener = listener;
         this.channels.addAll(allChannels);

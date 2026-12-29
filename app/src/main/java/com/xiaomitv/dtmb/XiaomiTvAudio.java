@@ -41,7 +41,7 @@ final class XiaomiTvAudio {
     }
 
     void sync(boolean playingWithFocus, boolean retry) {
-        if (!enabled && !unmuteRequested) return;
+        if (audio == null || (!enabled && !unmuteRequested)) return;
         boolean unmute = enabled && playingWithFocus
                 && !audio.isStreamMute(AudioManager.STREAM_MUSIC)
                 && audio.getStreamVolume(AudioManager.STREAM_MUSIC) > 0;

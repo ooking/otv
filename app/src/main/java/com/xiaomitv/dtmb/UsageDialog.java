@@ -46,7 +46,7 @@ final class UsageDialog extends Dialog {
         super(context, android.R.style.Theme_Material_NoActionBar_Fullscreen);
         this.style = style;
         this.tracker = tracker;
-        locale = context.getResources().getConfiguration().getLocales().get(0);
+        locale = AppLanguage.activeLocale(context);
         getWindow().setBackgroundDrawable(new ColorDrawable(TvStyle.BG_DARK));
         LinearLayout panel = column();
         panel.setPadding(style.insetX(), style.dp(18), style.insetX(), style.dp(12));

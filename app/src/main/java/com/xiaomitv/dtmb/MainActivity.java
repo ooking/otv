@@ -26,6 +26,7 @@ import android.os.OperationCanceledException;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.KeyEvent;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.TextView;
@@ -67,12 +68,12 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     private final TvInputManager.TvInputCallback inputCallback = new TvInputManager.TvInputCallback() {
         @Override
         public void onInputAdded(String inputId) {
-            if (TvListings.INPUT_ID.equals(inputId)) scheduleChannelRefresh();
+            scheduleChannelRefresh();
         }
 
         @Override
         public void onInputRemoved(String inputId) {
-            if (TvListings.INPUT_ID.equals(inputId)) scheduleChannelRefresh();
+            scheduleChannelRefresh();
         }
     };
 
@@ -121,6 +122,15 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     };
     private boolean muteWarned;
     private TvScreen.EmptyState emptyState = TvScreen.EmptyState.messageOnly("");
+    private final StringBuilder digitBuffer = new StringBuilder();
+    private final Runnable commitDigits = this::commitDigitSelection;
+    private boolean okLongPressTriggered;
+    private final Runnable okLongPress = () -> {
+        if (!active || screen.panelOpen()) return;
+        okLongPressTriggered = true;
+        cancelDigitInput();
+        options();
+    };
 
     @Override
     protected void attachBaseContext(Context newBase) {
@@ -169,7 +179,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         screen = new TvScreen(this, handler, this, previews, preferences, reminders);
         avSettings = new XiaomiAvSettings(this, screen::hidePanels);
         guide = new ProgramGuide(this, listings, handler, this::renderGuide);
-        playback = new Playback(screen.video, audioManager, preferences, handler,
+        playback = new Playback(this, screen.video, audioManager, preferences, handler,
                 this);
         catalog = new IptvCatalog(this, preferences, handler, guide, this::mergeChannels,
                 id -> { if (active) Toast.makeText(this,id,Toast.LENGTH_LONG).show(); });
@@ -215,6 +225,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         updateScreenKeepOn(false);
         updateMediaSession(false);
         handler.removeCallbacks(refreshChannels);
+        cancelDigitInput();
+        cancelOkLongPress();
         guide.stop();
         reminders.stop();
         screen.clearBanner();
@@ -279,16 +291,27 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         int key = event.getKeyCode();
         boolean firstPress = event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0;
         switch (key) {
-            case KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                if (firstPress) step(key == KeyEvent.KEYCODE_CHANNEL_UP ? 1 : -1);
+            case KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
+                    KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN -> {
+                if (firstPress) {
+                    cancelDigitInput();
+                    boolean up = key == KeyEvent.KEYCODE_CHANNEL_UP || key == KeyEvent.KEYCODE_PAGE_UP;
+                    step(up ? 1 : -1);
+                }
                 return true;
             }
-            case KeyEvent.KEYCODE_MENU -> {
-                if (firstPress) options();
+            case KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> {
+                if (firstPress) {
+                    cancelDigitInput();
+                    options();
+                }
                 return true;
             }
-            case KeyEvent.KEYCODE_GUIDE -> {
-                if (firstPress) openGuide();
+            case KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_TV_DATA_SERVICE -> {
+                if (firstPress) {
+                    cancelDigitInput();
+                    openGuide();
+                }
                 return true;
             }
             case KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> {
@@ -303,27 +326,68 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
                 if (firstPress && !screen.panelOpen()) showProgramInfo();
                 return true;
             }
+            case KeyEvent.KEYCODE_ESCAPE -> {
+                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                    onBackPressed();
+                }
+                return true;
+            }
             default -> { }
         }
         if (screen.handleGuideKey(event)) return true;
         if (!screen.panelOpen()) {
+            int digit = keyToDigit(key);
+            if (digit >= 0) {
+                if (firstPress) appendChannelDigit(digit);
+                return true;
+            }
             boolean released = event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled();
             switch (key) {
                 case KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (firstPress) step(key == KeyEvent.KEYCODE_DPAD_UP ? 1 : -1);
+                    if (firstPress) {
+                        cancelDigitInput();
+                        step(key == KeyEvent.KEYCODE_DPAD_UP ? 1 : -1);
+                    }
                     return true;
                 }
                 case KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
                         KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                    if (released) openChannels();
+                    if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                        if (event.getRepeatCount() == 0) {
+                            okLongPressTriggered = false;
+                            if (digitBuffer.length() == 0) {
+                                handler.removeCallbacks(okLongPress);
+                                handler.postDelayed(okLongPress, ViewConfiguration.getLongPressTimeout());
+                            }
+                        }
+                        return true;
+                    }
+                    cancelOkLongPress();
+                    if (released) {
+                        if (okLongPressTriggered) {
+                            okLongPressTriggered = false;
+                        } else if (digitBuffer.length() > 0) {
+                            commitDigitSelection();
+                        } else {
+                            openChannels();
+                        }
+                    } else {
+                        okLongPressTriggered = false;
+                    }
                     return true;
                 }
                 case KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (released) openGuide();
+                    if (released) {
+                        cancelDigitInput();
+                        openGuide();
+                    }
                     return true;
                 }
                 case KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (released) showProgramInfo();
+                    if (released) {
+                        cancelDigitInput();
+                        showProgramInfo();
+                    }
                     return true;
                 }
                 default -> { }
@@ -334,10 +398,92 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
 
     @Override
     public void onBackPressed() {
+        if (digitBuffer.length() > 0) {
+            cancelDigitInput();
+            return;
+        }
         if (screen.optionsOpen() && moreOptions) {
             moreOptions = false;
             screen.replaceOptions(optionItems(),false);
         } else if (!screen.back()) super.onBackPressed();
+    }
+
+    private void cancelOkLongPress() {
+        handler.removeCallbacks(okLongPress);
+    }
+
+    private void cancelDigitInput() {
+        handler.removeCallbacks(commitDigits);
+        if (digitBuffer.length() > 0) {
+            digitBuffer.setLength(0);
+            screen.clearChannelDigits();
+        }
+    }
+
+    private void appendChannelDigit(int digit) {
+        if (visibleChannels().isEmpty()) return;
+        if (digitBuffer.length() >= 4) digitBuffer.setLength(0);
+        digitBuffer.append(digit);
+        screen.showChannelDigits(digitBuffer.toString());
+        handler.removeCallbacks(commitDigits);
+        handler.postDelayed(commitDigits, 1_600L);
+    }
+
+    private void commitDigitSelection() {
+        handler.removeCallbacks(commitDigits);
+        String digits = digitBuffer.toString();
+        digitBuffer.setLength(0);
+        screen.clearChannelDigits();
+        if (digits.isEmpty() || !active) return;
+        TvListings.Channel matched = findChannelByDigits(visibleChannels(), digits);
+        if (matched != null) {
+            select(matched);
+        } else {
+            Toast.makeText(this, getString(R.string.digit_channel_not_found, digits),
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    static int keyToDigit(int keyCode) {
+        if (keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9) {
+            return keyCode - KeyEvent.KEYCODE_0;
+        }
+        if (keyCode >= KeyEvent.KEYCODE_NUMPAD_0 && keyCode <= KeyEvent.KEYCODE_NUMPAD_9) {
+            return keyCode - KeyEvent.KEYCODE_NUMPAD_0;
+        }
+        return -1;
+    }
+
+    /**
+     * 按遥控器输入的数字串查找目标频道：优先精确匹配台号（忽略前导 0），其次匹配起始数字，最后按 1-based 列表序号兜底。
+     */
+    static TvListings.Channel findChannelByDigits(List<TvListings.Channel> list, String digits) {
+        if (list == null || list.isEmpty() || digits == null || digits.isEmpty()) return null;
+        long targetNum;
+        try {
+            targetNum = Long.parseLong(digits);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+        for (TvListings.Channel c : list) {
+            if (digits.equals(c.number())) return c;
+        }
+        for (TvListings.Channel c : list) {
+            String num = c.number();
+            if (num.isEmpty()) continue;
+            try {
+                if (Long.parseLong(num) == targetNum) return c;
+            } catch (NumberFormatException ignored) {
+                // 非纯数字台号留给下一步 sortNumber 匹配
+            }
+        }
+        for (TvListings.Channel c : list) {
+            if (c.sortNumber() == targetNum) return c;
+        }
+        if (targetNum >= 1 && targetNum <= list.size()) {
+            return list.get((int) targetNum - 1);
+        }
+        return null;
     }
 
     @Override
@@ -363,12 +509,17 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         if (!active) return;
         if (target.iptv()) {
             if (playback.channelId() != -1 || playback.requestedChannelId() != -1) playback.stop();
-            screen.video.setVisibility(android.view.View.GONE);
+            screen.setBroadcastVisible(false);
             internet.tune(target);
         } else {
             internet.stop();
-            screen.video.setVisibility(android.view.View.VISIBLE);
-            playback.tune(target.id());
+            screen.setBroadcastVisible(true);
+            String inputId = target.inputId();
+            if (inputId.isEmpty()) {
+                List<TvInputInfo> tuners = discoverTuners();
+                if (!tuners.isEmpty()) inputId = tuners.get(0).getId();
+            }
+            playback.tune(target.id(), inputId);
         }
     }
 
@@ -689,9 +840,11 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         items.add(new TvScreen.Option(getString(R.string.option_reminders), R.drawable.ic_reminder,
                 reminders.summary(), reminders::manage));
         if (current != null) {
-            if (avSettings.available()) {
+            if (avSettings.hasPictureSettings()) {
                 items.add(new TvScreen.Option(getString(R.string.option_picture_settings),
                         R.drawable.ic_picture, avSettings::openPicture));
+            }
+            if (avSettings.hasSoundSettings()) {
                 items.add(new TvScreen.Option(getString(R.string.option_sound_settings),
                         R.drawable.ic_audio, avSettings::openSound));
             }
@@ -728,8 +881,10 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
                 AppLanguage.summary(this), this::showLanguageSettings));
         items.add(new TvScreen.Option(getString(R.string.sidebar_help), R.drawable.ic_help,
                 this::openHelp));
-        items.add(new TvScreen.Option(getString(R.string.option_xiaomi_scan), R.drawable.ic_settings,
-                getString(R.string.option_xiaomi_scan_summary), false, this::openSetup));
+        if (findSetupIntent() != null) {
+            items.add(new TvScreen.Option(getString(R.string.option_xiaomi_scan), R.drawable.ic_settings,
+                    getString(R.string.option_xiaomi_scan_summary), false, this::openSetup));
+        }
         if (!channels.isEmpty()) {
             items.add(new TvScreen.Option(getString(R.string.option_import_xmltv),
                     R.drawable.ic_import, this::chooseXmlTvSource));
@@ -745,7 +900,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         }
         items.add(new TvScreen.Option(getString(R.string.option_about), R.drawable.ic_info,
                 "", true, this::openAbout));
-        if (!canReadListings() && findInput() != null) {
+        if (!canReadListings() && !discoverTuners().isEmpty()) {
             items.add(new TvScreen.Option(permissionActionLabel(), R.drawable.ic_guide,
                     this::handleListingsPermissionAction));
         }
@@ -1049,22 +1204,45 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
                 .setNegativeButton(R.string.action_cancel, null).show();
     }
 
-    private void openSetup() {
-        Intent dtmb = new Intent("com.xiaomi.mitv.tvplayer.DTMB_PLAY")
+    private Intent findSetupIntent() {
+        PackageManager pm = getPackageManager();
+        for (TvInputInfo tuner : discoverTuners()) {
+            try {
+                Intent setup = tuner.createSetupIntent();
+                if (setup != null && setup.resolveActivity(pm) != null) return setup;
+            } catch (RuntimeException ignored) {
+                // 跳过无法构造或解析的厂商设置入口
+            }
+        }
+        Intent xiaomiDtmb = new Intent("com.xiaomi.mitv.tvplayer.DTMB_PLAY")
                 .setClassName("com.xiaomi.mitv.tvplayer", "com.xiaomi.mitv.tvplayer.dtmb.DTMBActivity");
         try {
-            startActivity(dtmb);
-            screen.hidePanels();
-        } catch (ActivityNotFoundException | SecurityException exception) {
-            Log.i(TAG, "Xiaomi DTMB activity unavailable", exception);
-            new AlertDialog.Builder(this).setTitle(R.string.option_xiaomi_scan)
-                    .setMessage(R.string.xiaomi_scan_unavailable)
-                    .setPositiveButton(R.string.action_close, null).show();
+            if (xiaomiDtmb.resolveActivity(pm) != null) return xiaomiDtmb;
+        } catch (RuntimeException ignored) {
+            // 非小米固件不可解析时忽略
         }
+        return null;
     }
 
-    private TvInputInfo findInput() {
-        return inputs == null ? null : inputs.getTvInputInfo(TvListings.INPUT_ID);
+    private void openSetup() {
+        Intent setup = findSetupIntent();
+        if (setup != null) {
+            try {
+                startActivity(setup);
+                screen.hidePanels();
+                return;
+            } catch (ActivityNotFoundException | SecurityException exception) {
+                Log.i(TAG, "TV tuner setup activity unavailable", exception);
+            }
+        }
+        new AlertDialog.Builder(this).setTitle(R.string.option_xiaomi_scan)
+                .setMessage(R.string.xiaomi_scan_unavailable)
+                .setPositiveButton(R.string.action_close, null).show();
+    }
+
+    private List<TvInputInfo> discoverTuners() {
+        if (screen.video == null || inputs == null) return Collections.emptyList();
+        return TvListings.discoverTuners(this, inputs);
     }
 
     private boolean canReadListings() {
@@ -1094,7 +1272,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     private void loadChannels() {
         if (!active) return;
         cancelChannelQuery();
-        if (findInput() == null) {
+        List<TvInputInfo> tuners = discoverTuners();
+        if (tuners.isEmpty()) {
             applyChannels(Collections.emptyList(),
                     TvScreen.EmptyState.messageOnly(getString(R.string.empty_no_tuner)));
             return;
@@ -1112,16 +1291,23 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         channelQuery = signal;
         queries.execute(() -> {
             try {
-                List<TvListings.Channel> result = listings.channels(signal);
+                List<TvListings.Channel> result = listings.channels(tuners, signal);
                 handler.post(() -> {
                     if (channelQuery != signal || !active) return;
                     channelQuery = null;
                     Log.i(TAG, "visible_channels=" + result.size());
-                    applyChannels(result, new TvScreen.EmptyState(
-                            getString(R.string.empty_no_dtmb_channels),
-                            getString(R.string.option_xiaomi_scan),
-                            R.drawable.ic_settings,
-                            this::openSetup));
+                    TvScreen.EmptyState noChannelState = findSetupIntent() != null
+                            ? new TvScreen.EmptyState(
+                                    getString(R.string.empty_no_dtmb_channels),
+                                    getString(R.string.option_xiaomi_scan),
+                                    R.drawable.ic_settings,
+                                    this::openSetup)
+                            : new TvScreen.EmptyState(
+                                    getString(R.string.empty_no_dtmb_channels),
+                                    getString(R.string.empty_action_retry),
+                                    R.drawable.ic_refresh,
+                                    this::loadChannels);
+                    applyChannels(result, noChannelState);
                 });
             } catch (OperationCanceledException ignored) {
                 // A newer request or a lifecycle change replaced this query.
@@ -1169,8 +1355,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         List<String> entries = new ArrayList<>();
         entries.add(getString(R.string.phone_settings));
         entries.add(getString(R.string.ip_remote));
-        if (findInput() != null && broadcastState != null && broadcastState.hasAction())
-            entries.add("DTMB · " + broadcastState.actionLabel());
+        if (!discoverTuners().isEmpty() && broadcastState != null && broadcastState.hasAction())
+            entries.add("TV · " + broadcastState.actionLabel());
         new AlertDialog.Builder(this).setTitle(R.string.ip_feeds)
                 .setItems(entries.toArray(new String[0]), (d,i) -> {
                     if (i == 0) openPhone("add");

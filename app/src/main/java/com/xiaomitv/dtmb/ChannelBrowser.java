@@ -168,22 +168,36 @@ final class ChannelBrowser {
         EditText search = new EditText(context);
         search.setSingleLine();
         search.setHint(R.string.ip_search);
-        root.addView(search,new LinearLayout.LayoutParams(-1,-2));
+        search.setTextColor(TvStyle.TEXT);
+        search.setHintTextColor(TvStyle.MUTED);
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-1,-2);
+        searchLp.bottomMargin = style.dp(10);
+        root.addView(search, searchLp);
         GridView grid = new GridView(context);
-        grid.setNumColumns(4);
+        // 根据不同电视的实际可用宽度自适应网格列数，避免 720p 或高 DPI 盒子拥挤截断
+        int widthDp = context.getResources().getConfiguration().screenWidthDp;
+        grid.setNumColumns(Math.max(2, Math.min(5, widthDp / 220)));
         grid.setVerticalSpacing(style.dp(8));
         grid.setHorizontalSpacing(style.dp(8));
+        grid.setSelector(android.R.color.transparent);
         grid.setDrawSelectorOnTop(false);
         List<Channel> shown = new ArrayList<>(all);
         ArrayAdapter<Channel> adapter = new ArrayAdapter<>(context,android.R.layout.simple_list_item_1,shown) {
             @Override public View getView(int pos, View recycled, ViewGroup parent) {
-                TextView cell = recycled instanceof TextView t ? t : style.text(16,TvStyle.TEXT,true);
-                cell.setGravity(Gravity.CENTER);
-                cell.setHeight(style.dp(82));
-                cell.setMaxLines(3);
-                cell.setBackground(style.surface(0x552c3442,12,TvStyle.EDGE));
+                TextView cell;
+                if (recycled instanceof TextView t) {
+                    cell = t;
+                } else {
+                    cell = style.text(15, TvStyle.TEXT, true);
+                    cell.setGravity(Gravity.CENTER);
+                    cell.setHeight(style.dp(82));
+                    cell.setMaxLines(3);
+                    cell.setPadding(style.dp(10), style.dp(8), style.dp(10), style.dp(8));
+                    cell.setTextColor(style.focusText(TvStyle.TEXT));
+                    style.focusSurface(cell);
+                }
                 Channel c = getItem(pos);
-                cell.setText(c.label() + "\n" + (c.iptv() ? "IPTV · " + c.group() : "DTMB"));
+                cell.setText(c.label() + "\n" + (c.iptv() ? "IPTV · " + c.group() : "TV"));
                 return cell;
             }
         };

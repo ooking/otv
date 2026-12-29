@@ -20,6 +20,7 @@ import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.TransferListener;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
@@ -154,36 +155,40 @@ final class IptvPlayer {
             };
             var buffer = new androidx.media3.exoplayer.DefaultLoadControl.Builder()
                     .setBufferDurationsMs(6000,18000,1250,2500).build();
-            ExoPlayer exo = new ExoPlayer.Builder(context).setLoadControl(buffer)
+            // 开启解码器自动回退，兼容老旧或小众芯片电视遇到特殊视频 Profile 时平滑切换软解/备用解码器
+            var renderers = new DefaultRenderersFactory(context).setEnableDecoderFallback(true);
+            ExoPlayer exo = new ExoPlayer.Builder(context, renderers).setLoadControl(buffer)
                     .setMediaSourceFactory(new DefaultMediaSourceFactory(measured)).build();
             player = exo;
-            exo.setAudioAttributes(AudioAttributes.DEFAULT, true);
+            exo.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(), true);
             applyPreferences();
             exo.setVolume(0);
             view.setPlayer(exo);
             exo.addListener(new Player.Listener() {
                 @Override public void onRenderedFirstFrame() {
                     if (token != generation || ready) return;
-                    main.removeCallbacks(timeout);
-                    ready = true;
-                    firstFrame = android.os.SystemClock.elapsedRealtime() - started;
-                    lastError = 0;
-                    exo.setVolume(1);
-                    catalog.network.history.success(id(),route,
-                            (int)(android.os.SystemClock.elapsedRealtime() - started));
-                    prefs.edit().putInt("source_" + id(), source).apply();
-                    listener.onStatus("");
-                    listener.onTuneReady(id(), "");
-                    listener.onPlaybackActiveChanged(exo.isPlaying());
+                    markReady(exo, "");
                 }
 
                 @Override public void onPlaybackStateChanged(int state) {
                     if (token != generation) return;
                     if (state == Player.STATE_ENDED) fail(R.string.ip_stream_error);
                     else if (state == Player.STATE_READY) {
-                        if (!exo.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_VIDEO))
+                        Tracks currentTracks = exo.getCurrentTracks();
+                        boolean hasVideoTrack = currentTracks.containsType(C.TRACK_TYPE_VIDEO);
+                        boolean videoSelected = currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO);
+                        boolean audioSelected = currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO);
+                        if (!ready && !hasVideoTrack && audioSelected) {
+                            // 兼容纯音频 IPTV 电台流
+                            markReady(exo, context.getString(R.string.playback_audio_only));
+                        } else if (hasVideoTrack && !videoSelected && !audioSelected) {
                             fail(R.string.ip_no_video);
-                        else if (ready) main.removeCallbacks(timeout);
+                        } else if (ready) {
+                            main.removeCallbacks(timeout);
+                        }
                     } else if (state == Player.STATE_BUFFERING && ready) {
                         main.removeCallbacks(timeout);
                         stalls++;
@@ -212,6 +217,19 @@ final class IptvPlayer {
             exo.prepare();
             exo.play();
         } catch (RuntimeException failure) { fail(R.string.ip_stream_error); }
+    }
+
+    private void markReady(ExoPlayer exo, String statusNotice) {
+        main.removeCallbacks(timeout);
+        ready = true;
+        firstFrame = android.os.SystemClock.elapsedRealtime() - started;
+        lastError = 0;
+        exo.setVolume(1);
+        catalog.network.history.success(id(), route, (int) firstFrame);
+        prefs.edit().putInt("source_" + id(), source).apply();
+        listener.onStatus(statusNotice);
+        listener.onTuneReady(id(), "");
+        listener.onPlaybackActiveChanged(exo.isPlaying());
     }
 
     private void fail(int reason) {

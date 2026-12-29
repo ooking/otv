@@ -24,7 +24,7 @@ final class AboutDialog extends Dialog {
     private final Button closeBtn;
 
     AboutDialog(Context context, TvStyle style) {
-        super(context, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+        super(context, android.R.style.Theme_Material_Dialog_NoActionBar);
         this.style = style;
 
         Window window = getWindow();

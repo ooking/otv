@@ -5,8 +5,10 @@ import android.app.Activity;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.media.tv.TvInputManager;
 import android.media.tv.TvView;
 import android.os.Handler;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -79,6 +81,7 @@ final class TvScreen {
     private final View transition;
     private final ProgramOverlay banner;
     private final TextView status;
+    private final TextView digitOverlay;
     private final Deque<Layer> history = new ArrayDeque<>();
     private List<Option> optionItems = Collections.emptyList();
     private View sidebarFocus;
@@ -94,9 +97,18 @@ final class TvScreen {
         root.setBackgroundColor(Color.BLACK);
         root.setFocusableInTouchMode(true);
         root.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
-        video = new TvView(activity);
-        video.setFocusable(false);
-        root.addView(video, new FrameLayout.LayoutParams(-1, -1));
+        TvView tvView = null;
+        if (activity.getSystemService(TvInputManager.class) != null) {
+            try {
+                tvView = new TvView(activity);
+                tvView.setFocusable(false);
+                root.addView(tvView, new FrameLayout.LayoutParams(-1, -1));
+            } catch (RuntimeException | LinkageError unavailable) {
+                Log.w("TvScreen", "TvView unavailable on this device, falling back to IPTV-only mode", unavailable);
+                tvView = null;
+            }
+        }
+        video = tvView;
 
         stream = new androidx.media3.ui.PlayerView(activity);
         stream.setUseController(false);
@@ -121,6 +133,17 @@ final class TvScreen {
         status.setBackground(style.surface(TvStyle.PANEL, 14, TvStyle.EDGE));
         root.addView(status, inset(new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL)));
         status.setVisibility(View.GONE);
+
+        // 数字键直选频道时的输入浮显徽章
+        digitOverlay = style.text(32, TvStyle.TEXT, true);
+        digitOverlay.setFontFeatureSettings("tnum");
+        digitOverlay.setPadding(style.dp(22), style.dp(10), style.dp(22), style.dp(10));
+        digitOverlay.setGravity(Gravity.CENTER);
+        digitOverlay.setBackground(style.surface(TvStyle.PANEL, 16, 0x44ffffff));
+        FrameLayout.LayoutParams digitLp = inset(new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
+        digitLp.topMargin += style.dp(44);
+        root.addView(digitOverlay, digitLp);
+        digitOverlay.setVisibility(View.GONE);
 
         sidebar = new ChannelSidebar(activity, style, actions, previews);
         root.addView(sidebar.view, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
@@ -319,6 +342,23 @@ final class TvScreen {
     void status(String message) {
         status.setText(message);
         status.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    void setBroadcastVisible(boolean visible) {
+        if (video != null) video.setVisibility(visible ? View.VISIBLE : View.GONE);
+    }
+
+    void showChannelDigits(String digits) {
+        if (digits == null || digits.isEmpty()) {
+            digitOverlay.setVisibility(View.GONE);
+        } else {
+            digitOverlay.setText(digits);
+            digitOverlay.setVisibility(View.VISIBLE);
+        }
+    }
+
+    void clearChannelDigits() {
+        digitOverlay.setVisibility(View.GONE);
     }
 
     void finish() {

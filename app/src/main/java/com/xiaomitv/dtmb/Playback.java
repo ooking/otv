@@ -55,27 +55,31 @@ final class Playback {
     private boolean submitted;
     private int tuneGeneration;
     private long lastReadyChannel = -1;
+    private String lastReadyInputId = "";
     private long queuedChannel = -1;
+    private String queuedInputId = "";
     private String recoveryMessage = "";
     private boolean contentBlocked;
     private long channelId = -1;
+    private String activeInputId = "";
     private int audioTrackCount;
     private String state;
     private String focusState;
     private boolean activePlayback;
 
-    Playback(TvView view, AudioManager audio, SharedPreferences preferences, Handler handler,
+    Playback(Context context, TvView view, AudioManager audio, SharedPreferences preferences, Handler handler,
              Listener listener) {
-        this.context = view.getContext();
+        this.context = context;
         this.view = view;
         this.audio = audio;
         this.state = context.getString(R.string.playback_not_playing);
         this.focusState = context.getString(R.string.focus_not_requested);
         xiaomiAudio = new XiaomiTvAudio(context, audio);
-        audioTracks = new BroadcastAudioTracks(view, preferences);
-        subtitles = new BroadcastSubtitles(view, preferences);
+        audioTracks = view == null ? null : new BroadcastAudioTracks(view, preferences);
+        subtitles = view == null ? null : new BroadcastSubtitles(view, preferences);
         this.handler = handler;
         this.listener = listener;
+        if (view == null) return;
         view.setCallback(new TvView.TvInputCallback() {
             @Override
             public void onVideoAvailable(String inputId) {
@@ -202,7 +206,7 @@ final class Playback {
     }
 
     String programBadges(long expectedChannel) {
-        if (channelId != expectedChannel || !isReady(expectedChannel)) return "";
+        if (view == null || channelId != expectedChannel || !isReady(expectedChannel)) return "";
         String subtitles = subtitleTracks().isEmpty() ? "" : "CC";
         List<TvTrackInfo> video = tracks(TvTrackInfo.TYPE_VIDEO);
         String selected = view.getSelectedTrack(TvTrackInfo.TYPE_VIDEO);
@@ -237,15 +241,18 @@ final class Playback {
     }
 
     String selectedSubtitleTrack() {
-        return view.getSelectedTrack(TvTrackInfo.TYPE_SUBTITLE);
+        return view == null ? null : view.getSelectedTrack(TvTrackInfo.TYPE_SUBTITLE);
     }
 
     boolean selectSubtitleTrack(long channel, TvTrackInfo track) {
-        return videoAvailable && !contentBlocked && subtitles.select(channel, track, subtitleTracks());
+        return subtitles != null && videoAvailable && !contentBlocked
+                && subtitles.select(channel, track, subtitleTracks());
     }
 
     private List<TvTrackInfo> tracks(int type) {
-        if (channelId == -1 || (!videoAvailable && !audioOnly) || contentBlocked) return Collections.emptyList();
+        if (view == null || channelId == -1 || (!videoAvailable && !audioOnly) || contentBlocked) {
+            return Collections.emptyList();
+        }
         List<TvTrackInfo> tracks = view.getTracks(type);
         return tracks == null ? Collections.emptyList() : tracks;
     }
@@ -256,23 +263,24 @@ final class Playback {
     }
 
     private void reconcileAudioTracks() {
-        if ((videoAvailable || audioOnly) && !contentBlocked) {
+        if (audioTracks != null && (videoAvailable || audioOnly) && !contentBlocked) {
             audioTracks.reconcile(audioTracks(), selectedAudioTrack());
         }
     }
 
     private void reconcileSubtitles() {
-        if (videoAvailable && !contentBlocked) {
+        if (subtitles != null && videoAvailable && !contentBlocked) {
             subtitles.reconcile(subtitleTracks(), selectedSubtitleTrack());
         }
     }
 
     String selectedAudioTrack() {
-        return view.getSelectedTrack(TvTrackInfo.TYPE_AUDIO);
+        return view == null ? null : view.getSelectedTrack(TvTrackInfo.TYPE_AUDIO);
     }
 
     boolean selectAudioTrack(long expectedChannel, String trackId) {
-        if (channelId != expectedChannel || (!videoAvailable && !audioOnly) || contentBlocked) {
+        if (audioTracks == null || channelId != expectedChannel
+                || (!videoAvailable && !audioOnly) || contentBlocked) {
             return false;
         }
         return audioTracks.select(expectedChannel, trackId, audioTracks(), selectedAudioTrack());
@@ -290,22 +298,30 @@ final class Playback {
         return channelId == id && !tuning && !contentBlocked && (videoAvailable || audioOnly);
     }
 
-    void tune(long id) {
+    void tune(long id, String inputId) {
+        if (view == null || inputId == null || inputId.isEmpty()) {
+            setState(context.getString(R.string.playback_conn_failed),
+                    context.getString(R.string.playback_conn_failed));
+            listener.onTuneFailed();
+            return;
+        }
         if (tuning) {
             queuedChannel = id;
+            queuedInputId = inputId;
         } else {
             recoveryMessage = "";
-            startTune(id);
+            startTune(id, inputId);
         }
     }
 
-    private void startTune(long id) {
+    private void startTune(long id, String inputId) {
         int generation = ++tuneGeneration;
         channelId = id;
+        activeInputId = inputId;
         tuning = true;
         submitted = false;
-        audioTracks.reset(id);
-        subtitles.reset(id);
+        if (audioTracks != null) audioTracks.reset(id);
+        if (subtitles != null) subtitles.reset(id);
         videoAvailable = false;
         audioOnly = false;
         xiaomiAudio.sync(false, false);
@@ -322,10 +338,10 @@ final class Playback {
             if (tuneGeneration != generation || !tuning) return;
             if (focusRequest == null) requestFocus();
             submitted = true;
-            Log.i(TAG, "tune channel=" + id + " input=" + TvListings.INPUT_ID);
+            Log.i(TAG, "tune channel=" + id + " input=" + inputId);
             try {
                 view.setStreamVolume(0.0f);
-                view.tune(TvListings.INPUT_ID, TvContract.buildChannelUri(id));
+                view.tune(inputId, TvContract.buildChannelUri(id));
                 handler.postDelayed(tuneTimeout, switching ? 6_000 : 15_000);
             } catch (SecurityException | IllegalArgumentException | IllegalStateException exception) {
                 Log.w(TAG, "tune rejected", exception);
@@ -337,12 +353,15 @@ final class Playback {
     private void completeTune(String status) {
         finishRequest();
         long next = queuedChannel;
+        String nextInput = queuedInputId;
         queuedChannel = -1;
-        if (next != -1 && next != channelId) {
-            startTune(next);
+        queuedInputId = "";
+        if (next != -1 && next != channelId && !nextInput.isEmpty()) {
+            startTune(next, nextInput);
             return;
         }
         lastReadyChannel = channelId;
+        lastReadyInputId = activeInputId;
         long ready = channelId;
         String notice = recoveryMessage;
         recoveryMessage = "";
@@ -351,7 +370,6 @@ final class Playback {
         reconcileTracks();
         updatePlaybackActive(videoAvailable || audioOnly);
         listener.onTuneReady(ready, notice);
-
     }
 
     private void finishRequest() {
@@ -363,19 +381,22 @@ final class Playback {
     private void failTune(String message) {
         long attempted = channelId;
         long previous = lastReadyChannel;
+        String previousInput = lastReadyInputId;
         long next = queuedChannel;
+        String nextInput = queuedInputId;
         queuedChannel = -1;
+        queuedInputId = "";
         finishRequest();
         videoAvailable = false;
         audioOnly = false;
         xiaomiAudio.sync(false, false);
-        view.reset();
-        if (next != -1 && next != attempted) {
+        if (view != null) view.reset();
+        if (next != -1 && next != attempted && !nextInput.isEmpty()) {
             recoveryMessage = "";
-            startTune(next);
-        } else if (previous != -1 && previous != attempted) {
+            startTune(next, nextInput);
+        } else if (previous != -1 && previous != attempted && !previousInput.isEmpty()) {
             recoveryMessage = context.getString(R.string.playback_recovered);
-            startTune(previous);
+            startTune(previous, previousInput);
         } else {
             stop();
             setState(message, message);
@@ -388,15 +409,18 @@ final class Playback {
         ++tuneGeneration;
         finishRequest();
         lastReadyChannel = -1;
+        lastReadyInputId = "";
         queuedChannel = -1;
+        queuedInputId = "";
         recoveryMessage = "";
         if (channelId != -1) {
             focused = false;
             applyVolume("stop");
             channelId = -1;
-            audioTracks.reset(-1);
-            subtitles.reset(-1);
-            view.reset();
+            activeInputId = "";
+            if (audioTracks != null) audioTracks.reset(-1);
+            if (subtitles != null) subtitles.reset(-1);
+            if (view != null) view.reset();
         }
         releaseFocus();
         videoAvailable = false;
@@ -413,7 +437,7 @@ final class Playback {
     private void updatePlaybackActive(boolean active) {
         if (activePlayback != active) {
             activePlayback = active;
-            view.setKeepScreenOn(active);
+            if (view != null) view.setKeepScreenOn(active);
             listener.onPlaybackActiveChanged(active);
         }
     }
@@ -465,6 +489,7 @@ final class Playback {
     }
 
     private void requestFocus() {
+        if (audio == null) return;
         int generation = ++focusGeneration;
         AudioFocusRequest request = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(attributes)
@@ -500,11 +525,12 @@ final class Playback {
         focusRequest = null;
         focused = false;
         focusState = context.getString(R.string.focus_not_requested);
-        if (request != null) audio.abandonAudioFocusRequest(request);
+        if (request != null && audio != null) audio.abandonAudioFocusRequest(request);
     }
 
     private boolean isActive(String inputId) {
-        return channelId != -1 && TvListings.INPUT_ID.equals(inputId);
+        return channelId != -1 && activeInputId != null && !activeInputId.isEmpty()
+                && activeInputId.equals(inputId);
     }
 
     private float volume() {
@@ -513,7 +539,7 @@ final class Playback {
 
     private void applyVolume(String event) {
         float volume = volume();
-        view.setStreamVolume(volume);
+        if (view != null) view.setStreamVolume(volume);
         Log.i(TAG, event + " channel=" + channelId + " tif_volume=" + volume);
         syncXiaomiAudio("manual".equals(event));
     }

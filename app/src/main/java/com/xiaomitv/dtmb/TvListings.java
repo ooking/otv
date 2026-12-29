@@ -6,28 +6,50 @@ import android.database.Cursor;
 import android.media.tv.TvContract;
 import android.media.tv.TvContract.Channels;
 import android.media.tv.TvContract.Programs;
+import android.media.tv.TvInputInfo;
+import android.media.tv.TvInputManager;
 import android.net.Uri;
 import android.os.CancellationSignal;
+import android.util.Log;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 final class TvListings {
+    private static final String TAG = "DtmbListings";
     static final String PERMISSION = "android.permission.READ_TV_LISTINGS";
-    static final String INPUT_ID = "com.mediatek.tvinput/.tuner.TunerInputService/HW0";
+    // 小米/MTK 默认调谐器 ID，仅作排序优先级参考，不再作为唯一硬编码来源
+    static final String PREFERRED_MTK_INPUT_ID = "com.mediatek.tvinput/.tuner.TunerInputService/HW0";
 
     record Channel(long id, String number, String name, long feed, String group, String tvg,
-                   String alias, String logo, List<String> streams, String originalName) {
-        Channel(long id,String number,String name,long feed,String group,String tvg,
-                String alias,String logo,List<String> streams) {
-            this(id,number,name,feed,group,tvg,alias,logo,streams,name);
+                   String alias, String logo, List<String> streams, String originalName,
+                   String inputId) {
+        Channel {
+            inputId = inputId == null ? "" : inputId;
+        }
+
+        Channel(long id, String number, String name, long feed, String group, String tvg,
+                String alias, String logo, List<String> streams, String originalName) {
+            this(id, number, name, feed, group, tvg, alias, logo, streams, originalName, "");
+        }
+
+        Channel(long id, String number, String name, long feed, String group, String tvg,
+                String alias, String logo, List<String> streams) {
+            this(id, number, name, feed, group, tvg, alias, logo, streams, name, "");
+        }
+
+        Channel(long id, String number, String name, String inputId) {
+            this(id, number, name, 0, "", "", "", "", Collections.emptyList(), name, inputId);
         }
 
         Channel(long id, String number, String name) {
-            this(id, number, name, 0, "", "", "", "", java.util.Collections.emptyList());
+            this(id, number, name, "");
         }
 
         boolean iptv() { return feed != 0; }
@@ -82,33 +104,106 @@ final class TvListings {
         this.resolver = context.getContentResolver();
     }
 
-    List<Channel> channels(CancellationSignal signal) {
-        List<Channel> dtmb = new ArrayList<>();
-        List<Channel> tunerChannels = new ArrayList<>();
+    /**
+     * 动态发现设备上所有可用的 Android TIF 调谐器输入源（兼容不同品牌与芯片平台）。
+     */
+    static List<TvInputInfo> discoverTuners(Context context, TvInputManager manager) {
+        if (manager == null) return Collections.emptyList();
+        List<TvInputInfo> all;
+        try {
+            all = manager.getTvInputList();
+        } catch (RuntimeException failure) {
+            Log.w(TAG, "Unable to enumerate TV inputs", failure);
+            return Collections.emptyList();
+        }
+        if (all == null || all.isEmpty()) return Collections.emptyList();
+        List<TvInputInfo> tuners = new ArrayList<>();
+        for (TvInputInfo info : all) {
+            if (info == null || info.getType() != TvInputInfo.TYPE_TUNER) continue;
+            try {
+                if (info.isHidden(context)) continue;
+            } catch (RuntimeException ignored) {
+                // 部分定制 ROM 读取隐藏状态可能抛异常，默认视为可见
+            }
+            tuners.add(info);
+        }
+        tuners.sort(Comparator
+                .comparingInt((TvInputInfo info) -> PREFERRED_MTK_INPUT_ID.equals(info.getId()) ? 0 : 1)
+                .thenComparingInt(info -> info.isPassthroughInput() ? 1 : 0)
+                .thenComparing(TvInputInfo::getId));
+        return tuners;
+    }
+
+    /**
+     * 判断是否为标准数字广播频道制式（用于无 DTMB 标记时在多制式电视上优先筛选数字频道）。
+     */
+    static boolean isDigitalBroadcastType(String type) {
+        if (type == null || type.isEmpty()) return false;
+        return switch (type) {
+            case Channels.TYPE_DTMB,
+                 Channels.TYPE_DVB_T, Channels.TYPE_DVB_T2,
+                 Channels.TYPE_DVB_C, Channels.TYPE_DVB_C2,
+                 Channels.TYPE_DVB_S, Channels.TYPE_DVB_S2,
+                 Channels.TYPE_ATSC_T, Channels.TYPE_ATSC_C,
+                 Channels.TYPE_ISDB_T, Channels.TYPE_ISDB_TB,
+                 Channels.TYPE_ISDB_C, Channels.TYPE_ISDB_S,
+                 Channels.TYPE_T_DMB, Channels.TYPE_S_DMB -> true;
+            default -> false;
+        };
+    }
+
+    List<Channel> channels(List<TvInputInfo> tuners, CancellationSignal signal) {
+        if (tuners == null || tuners.isEmpty()) return Collections.emptyList();
+        List<Channel> merged = new ArrayList<>();
+        Set<Long> seenIds = new HashSet<>();
+        boolean anyCursorAvailable = false;
         String[] columns = {Channels._ID, Channels.COLUMN_DISPLAY_NUMBER,
                 Channels.COLUMN_DISPLAY_NAME, Channels.COLUMN_TYPE, Channels.COLUMN_SERVICE_TYPE};
-        try (Cursor cursor = resolver.query(TvContract.buildChannelsUriForInput(INPUT_ID),
-                columns, null, null, null, signal)) {
-            if (cursor == null) throw new IllegalStateException("TV provider unavailable");
-            while (cursor.moveToNext()) {
-                String service = cursor.getString(4);
-                if (Channels.SERVICE_TYPE_AUDIO.equals(service)) continue;
 
-                long id = cursor.getLong(0);
-                Channel channel = new Channel(id, value(cursor.getString(1), ""),
-                        value(cursor.getString(2), context.getString(R.string.default_channel_name, id)));
-                tunerChannels.add(channel);
-                String type = cursor.getString(3);
-                if (Channels.TYPE_DTMB.equals(type)) {
-                    dtmb.add(channel);
+        for (TvInputInfo tuner : tuners) {
+            signal.throwIfCanceled();
+            String inputId = tuner.getId();
+            if (inputId == null || inputId.isEmpty()) continue;
+
+            List<Channel> dtmb = new ArrayList<>();
+            List<Channel> digital = new ArrayList<>();
+            List<Channel> allForInput = new ArrayList<>();
+            try (Cursor cursor = resolver.query(TvContract.buildChannelsUriForInput(inputId),
+                    columns, null, null, null, signal)) {
+                if (cursor == null) continue;
+                anyCursorAvailable = true;
+                while (cursor.moveToNext()) {
+                    signal.throwIfCanceled();
+                    String service = cursor.getString(4);
+                    if (Channels.SERVICE_TYPE_AUDIO.equals(service)) continue;
+
+                    long id = cursor.getLong(0);
+                    if (!seenIds.add(id)) continue;
+                    Channel channel = new Channel(id, value(cursor.getString(1), ""),
+                            value(cursor.getString(2), context.getString(R.string.default_channel_name, id)),
+                            inputId);
+                    allForInput.add(channel);
+                    String type = cursor.getString(3);
+                    if (Channels.TYPE_DTMB.equals(type)) {
+                        dtmb.add(channel);
+                    }
+                    if (isDigitalBroadcastType(type)) {
+                        digital.add(channel);
+                    }
                 }
             }
+            List<Channel> picked = !dtmb.isEmpty() ? dtmb
+                    : (!digital.isEmpty() ? digital : allForInput);
+            merged.addAll(picked);
         }
-        List<Channel> channels = dtmb.isEmpty() ? tunerChannels : dtmb;
-        channels.sort(Comparator.comparingLong(Channel::sortNumber)
+
+        if (!anyCursorAvailable) {
+            throw new IllegalStateException("TV provider unavailable");
+        }
+        merged.sort(Comparator.comparingLong(Channel::sortNumber)
                 .thenComparing(Channel::number).thenComparing(Channel::name)
                 .thenComparingLong(Channel::id));
-        return channels;
+        return merged;
     }
 
     Map<String, List<Program>> programs(List<Channel> channels, long from, long until,

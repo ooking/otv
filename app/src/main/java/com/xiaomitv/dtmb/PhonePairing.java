@@ -90,12 +90,44 @@ final class PhonePairing {
     }
 
     private InetAddress localAddress() throws Exception {
-        for (NetworkInterface net : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-            if (!net.isUp() || net.isLoopback() || net.isVirtual()) continue;
-            for (InetAddress ip : Collections.list(net.getInetAddresses()))
-                if (ip instanceof Inet4Address && ip.isSiteLocalAddress()) return ip;
+        InetAddress best = null;
+        int bestPriority = Integer.MAX_VALUE;
+        var interfaces = NetworkInterface.getNetworkInterfaces();
+        if (interfaces != null) {
+            for (NetworkInterface net : Collections.list(interfaces)) {
+                if (!net.isUp() || net.isLoopback() || net.isVirtual()) continue;
+                int priority = interfacePriority(net.getName());
+                for (InetAddress ip : Collections.list(net.getInetAddresses())) {
+                    if (ip instanceof Inet4Address && ip.isSiteLocalAddress()) {
+                        if (priority < bestPriority) {
+                            best = ip;
+                            bestPriority = priority;
+                        }
+                        break;
+                    }
+                }
+            }
         }
+        if (best != null) return best;
         throw new IOException();
+    }
+
+    /**
+     * 按局域网可达性对电视网卡排序：有线以太网 > Wi-Fi > 普通网卡 > 虚拟/VPN/Wi-Fi Direct 兜底。
+     */
+    static int interfacePriority(String rawName) {
+        if (rawName == null || rawName.isEmpty()) return 2;
+        String name = rawName.toLowerCase(Locale.ROOT);
+        if (name.startsWith("eth") || name.startsWith("en")) return 0;
+        if (name.startsWith("wlan") || name.startsWith("wifi") || name.startsWith("wl")) return 1;
+        if (name.startsWith("p2p") || name.startsWith("tun") || name.startsWith("tap")
+                || name.startsWith("ppp") || name.startsWith("rmnet") || name.startsWith("ccmni")
+                || name.startsWith("v4-") || name.startsWith("dummy") || name.startsWith("docker")
+                || name.startsWith("br-") || name.startsWith("virbr") || name.startsWith("vmnet")
+                || name.startsWith("awdl") || name.startsWith("utun") || name.equals("lo")) {
+            return 3;
+        }
+        return 2;
     }
 
     static String secret() {

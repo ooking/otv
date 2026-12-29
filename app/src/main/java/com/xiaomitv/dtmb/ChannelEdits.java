@@ -45,7 +45,7 @@ final class ChannelEdits {
             if (!alternate.containsKey(c.id()) && name.equals(c.name()) && group.equals(c.group())
                     && logo.equals(c.logo())) result.add(c);
             else result.add(new Channel(c.id(),c.number(),name,c.feed(),group,c.tvg(),c.alias(),logo,
-                    alternate.getOrDefault(c.id(),c.streams()),c.originalName()));
+                    alternate.getOrDefault(c.id(),c.streams()),c.originalName(),c.inputId()));
         }
         return result;
     }
