@@ -72,11 +72,13 @@
     <string name="ip_no_data">暫無可選軌道</string>
 
     <string name="phone_settings">手機設定</string>
-    <string name="phone_active">已連線</string>
+    <string name="phone_active">已配對</string>
     <string name="phone_scan">掃碼管理</string>
-    <string name="phone_connected">手機已連線，設定自動同步。可在此中斷，閒置 15 分鐘也會中斷。</string>
+    <string name="phone_connected">已記住這台手機，中斷配對或配對其他手機後失效。</string>
     <string name="phone_disconnect">中斷連線</string>
     <string name="phone_scan_again">重新掃碼</string>
-    <string name="ip_pair_hint">手機連接同一區域網路，3 分鐘內掃碼。瀏覽器若提示臨時憑證，請先核對指紋。SHA-256 %1$s</string>
+    <string name="ip_pair_hint">僅限可信內網，HTTP 明文傳輸。請在 3 分鐘內掃碼，或開啟 %1$s 輸入配對碼 %2$s。</string>
     <string name="option_more">更多設定</string>
+    <string name="exit_question">確定退出 OTV 嗎？</string>
+    <string name="exit_app">退出</string>
 </resources>

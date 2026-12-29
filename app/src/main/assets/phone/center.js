@@ -33,7 +33,8 @@ function remote(key,id) {
         const value = await api('remote',{key,id});
         state.current=value.id||'';
         dismiss();
-        if (key==='select') navigate('home');
+        if (tab==='channels') updatePlayingTiles();
+        else if (key==='select') navigate('home');
         else if (tab==='home') home(value);
     },'正在操作电视…');
 }
@@ -55,7 +56,7 @@ function home(data,passive=false) {
             home(value);
         }).catch(()=>{
             if (ended || tab!=='home' || request!==homeRequest) return;
-            content.replaceChildren(list(row('重新连接','请保持 OTV 在前台。闲置 15 分钟后需重新扫码。',()=>home())));
+            content.replaceChildren(list(row('重新连接','请保持 OTV 在前台。',()=>home())));
         });
         return;
     }
@@ -69,7 +70,7 @@ function home(data,passive=false) {
     for (const [key,text] of data.id ? [['previous','‹ 上一台'],data.panel?['back','收起菜单']:['guide','电视节目表'],['next','下一台']] :
         [['add','添加 IPTV 订阅'],['manage','频道管理']]) {
         const b=el('button','',text);
-        b.onclick=()=>key==='add'?form(false):key==='manage'?navigate('channels'):remote(key);
+        b.onclick=()=>key==='add'?form(false):key==='manage'?navigate('manage'):remote(key);
         controls.append(b);
     }
     card.append(controls);
@@ -290,8 +291,9 @@ function settingsPage() {
             if (value===o.language) return;
             show('更改电视语言','更改',()=>task(async()=>{
                 await api('preference',{key:'language',value});
-                end();
-            }),foot('OTV 会重新加载界面。更改后请在电视上重新扫码连接。'));
+                dismiss();
+                return '电视正在重新加载，请稍后刷新页面。';
+            }),foot('OTV 会重新加载界面。更改后请刷新页面。'));
         })];
     if (o.xiaomi) display.push(toggle('小米音频兼容',o.compat,v=>pref('compat',v)).label);
     content.append(title('电视与播放'),list(
@@ -316,10 +318,10 @@ function aboutPage() {
 function helpPage() {
     show('使用帮助',null,null,list(row('首次添加频道','打开「订阅」粘贴 IPTV 列表，先预览再保存。网络受限时可先添加 Clash 节点。'),
         row('切台','首页轻点收藏或最近观看。电视上下换台，确认打开频道栏，右键打开节目表。'),
-        row('整理频道','长按拖动排序，点按编辑。批量操作可以移动分组或合并同一订阅的备用源。'),
+        row('整理频道','频道页点按即可换台。选择「编辑」后可长按拖动排序，点按修改。批量操作可以移动分组或合并同一订阅的备用源。'),
         row('匹配节目表','在频道详情填写 XMLTV ID，重新更新节目表。注意检查电视的时区。'),
         row('节目提醒','在节目表中点按未来节目。提醒只在 OTV 前台观看其他频道时触发。'),
-        row('网络与隐私','退出 OTV 或手机闲置 15 分钟会断开连接。订阅地址和代理凭证只保存在电视端。')));
+        row('网络与隐私','仅在 OTV 前台运行时可连接。HTTP 明文传输，请只在可信内网使用。')));
 }
 function duration(ms) {
     if (!ms) return '0 分钟';

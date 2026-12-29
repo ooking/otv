@@ -72,11 +72,13 @@
     <string name="ip_no_data">暂无可选轨道</string>
 
     <string name="phone_settings">手机设置</string>
-    <string name="phone_active">已连接</string>
+    <string name="phone_active">已配对</string>
     <string name="phone_scan">扫码管理</string>
-    <string name="phone_connected">手机已连接，设置自动同步。可在此断开，闲置 15 分钟也会断开。</string>
+    <string name="phone_connected">已记住这台手机，断开配对或配对其他手机后失效。</string>
     <string name="phone_disconnect">断开连接</string>
     <string name="phone_scan_again">重新扫码</string>
-    <string name="ip_pair_hint">手机连接同一局域网，3 分钟内扫码。浏览器若提示临时证书，请先核对指纹。SHA-256 %1$s</string>
+    <string name="ip_pair_hint">仅限可信内网，HTTP 明文传输。请在 3 分钟内扫码，或打开 %1$s 输入配对码 %2$s。</string>
     <string name="option_more">更多设置</string>
+    <string name="exit_question">确定退出 OTV 吗？</string>
+    <string name="exit_app">退出</string>
 </resources>

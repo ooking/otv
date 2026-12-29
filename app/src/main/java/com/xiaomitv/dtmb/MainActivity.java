@@ -107,6 +107,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     private IptvPlayer internet;
     private SubscriptionDialogs subscriptions;
     private PhonePairing phone;
+    private AlertDialog exitDialog;
     private boolean moreOptions;
     private ChannelManageDialog channelManager;
     private long channelRevision;
@@ -208,6 +209,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         if (canReadListings()) observeListings();
         guide.start();
         catalog.start();
+        startPhone();
         handler.removeCallbacks(idleProxy);
         handler.postDelayed(idleProxy, 60000);
         loadChannels();
@@ -217,7 +219,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     protected void onPause() {
         active = false;
         usage.pause();
-        if (phone != null) phone.close();
+        if (phone != null) { phone.close(); phone = null; }
+        if (exitDialog != null) exitDialog.dismiss();
         subscriptions.pause();
         catalog.pause();
         handler.removeCallbacks(idleProxy);
@@ -405,7 +408,15 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         if (screen.optionsOpen() && moreOptions) {
             moreOptions = false;
             screen.replaceOptions(optionItems(),false);
-        } else if (!screen.back()) super.onBackPressed();
+        } else if (!screen.back() && exitDialog == null) {
+            exitDialog = new AlertDialog.Builder(this)
+                    .setTitle(R.string.exit_question)
+                    .setNegativeButton(R.string.action_cancel,null)
+                    .setPositiveButton(R.string.exit_app,(d,i) -> finish())
+                    .setOnDismissListener(d -> exitDialog = null)
+                    .show();
+            exitDialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
+        }
     }
 
     private void cancelOkLongPress() {
@@ -531,17 +542,21 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         return c.iptv() ? internet.badge() : playback.programBadges(c.id());
     }
 
-    private void openPhone(String tab) {
-        if (phone != null) phone.close();
-        moreOptions = false;
-        screen.hidePanels();
-        if (channels.isEmpty()) openChannels();
+    private void startPhone() {
         PhoneCenter center = new PhoneCenter(this,preferences,screen,guide,reminders,usage,
                 playback,internet,catalog,() -> channels,() -> current,this::step,this::refreshOptions);
         PhoneSettings settings = new PhoneSettings(preferences,catalog,browser,() -> allChannels,
                 () -> current,this::applyPhoneChannels,this::networkChanged,center);
         phone = new PhonePairing(this,settings,() -> { if (active) refreshOptions(); });
-        phone.start(tab);
+        phone.start();
+    }
+
+    private void openPhone(String tab) {
+        if (phone == null) return;
+        moreOptions = false;
+        screen.hidePanels();
+        if (channels.isEmpty()) openChannels();
+        phone.show(tab);
     }
 
     private void phoneSettings() {
@@ -549,7 +564,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         new AlertDialog.Builder(this).setTitle(R.string.phone_settings)
                 .setMessage(R.string.phone_connected)
                 .setPositiveButton(R.string.phone_scan_again,(d,i) -> openPhone("home"))
-                .setNeutralButton(R.string.phone_disconnect,(d,i) -> phone.close())
+                .setNeutralButton(R.string.phone_disconnect,(d,i) -> { if (phone != null) phone.disconnect(); })
                 .setNegativeButton(R.string.action_back,null).show();
     }
 

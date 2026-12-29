@@ -10,83 +10,151 @@ import android.widget.Toast;
 
 import com.google.zxing.BarcodeFormat;
 import com.google.zxing.qrcode.QRCodeWriter;
-import okhttp3.tls.HandshakeCertificates;
-import okhttp3.tls.HeldCertificate;
 
 import java.io.IOException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
-import java.security.MessageDigest;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
-import javax.net.ssl.SSLServerSocket;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 
-/** QR grants one browser a temporary session while the viewer stays in OTV. */
+/** Foreground-only LAN listener. Opening the dialog grants a one-time pairing opportunity. */
 final class PhonePairing {
+    private static final int PORT = 8787;
     private final Activity activity;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final PhoneSettings settings;
     private final Runnable changed;
+    private final PhoneAccess access;
+    private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
     private volatile PhoneServer server;
     private volatile boolean closed;
+    private InetAddress bound;
     private AlertDialog dialog;
-    private boolean connected;
-    private final Runnable expire = this::close;
+    private final Runnable expire = this::dismiss;
 
     PhonePairing(Activity activity, PhoneSettings settings, Runnable changed) {
         this.activity = activity;
         this.settings = settings;
         this.changed = changed;
+        access = new PhoneAccess(activity.getSharedPreferences("phone_access",Activity.MODE_PRIVATE),
+                () -> main.post(this::pairingChanged));
     }
 
-    boolean connected() { return connected && !closed; }
+    boolean connected() { return access.paired(); }
 
-    void start(String tab) {
+    void start() {
+        worker.scheduleWithFixedDelay(this::refreshListener,0,10,TimeUnit.SECONDS);
+    }
+
+    // Retry after offline startup and rebind when Ethernet or Wi-Fi changes.
+    private void refreshListener() {
+        InetAddress ip = null;
+        try { ip = localAddress(); } catch (Exception ignored) {}
+        if (closed || (server != null && !server.isClosed() && ip != null && ip.equals(bound))) return;
+        if (server != null) {
+            server.close();
+            server = null;
+            main.post(this::dismiss);
+        }
+        if (ip == null) return;
+        try {
+            ServerSocket socket = new ServerSocket();
+            try {
+                socket.setReuseAddress(true);
+                socket.bind(new InetSocketAddress(ip,PORT),6);
+            } catch (IOException failure) {
+                socket.close();
+                throw failure;
+            }
+            bound = ip;
+            PhoneServer listener = new PhoneServer(socket,activity.getResources(),settings,origin(),access);
+            server = listener;
+            if (closed) { listener.close(); return; }
+            new Thread(() -> {
+                try { listener.listen(); }
+                catch (IOException ignored) { /* Closed or network lost. */ }
+                finally { listener.close(); }
+            },"otv-phone").start();
+        } catch (IOException ignored) { /* The next refresh retries the fixed port. */ }
+    }
+
+    private String origin() { return "http://" + bound.getHostAddress() + ":" + PORT; }
+
+    void show(String tab) {
+        dismiss();
         ImageView image = new ImageView(activity);
         image.setAdjustViewBounds(true);
         image.setMaxHeight(new TvStyle(activity).dp(235));
-        dialog = new AlertDialog.Builder(activity).setTitle(R.string.phone_settings)
+        AlertDialog prompt = new AlertDialog.Builder(activity).setTitle(R.string.phone_settings)
                 .setMessage(R.string.ip_preparing).setView(image)
                 .setNegativeButton(R.string.action_cancel, null).show();
-        dialog.setOnDismissListener(d -> { if (!connected) close(); });
-        main.postDelayed(expire, 180000);
-        new Thread(() -> {
-            try { serve(image,tab); }
-            catch (Exception unavailable) {
+        dialog = prompt;
+        prompt.setOnDismissListener(d -> { if (dialog == prompt) dismiss(); });
+        worker.execute(() -> {
+            try {
+                refreshListener();
+                if (server == null) throw new IOException();
+                String url = origin();
+                String token = secret();
+                Bitmap qr = qrCode(url + "/#" + token + "/" + tab);
                 main.post(() -> {
-                    if (connected) close();
-                    else if (!closed) dialog.setMessage(activity.getString(R.string.ip_pair_error));
+                    if (closed || dialog != prompt) return;
+                    image.setImageBitmap(qr);
+                    prompt.setMessage(activity.getString(R.string.ip_pair_hint,url,access.offer(token)));
+                    main.postDelayed(expire,180000);
                 });
-            }
-        }, "otv-pair").start();
-    }
-
-    private void touch() {
-        main.post(() -> {
-            if (closed) return;
-            main.removeCallbacks(expire);
-            main.postDelayed(expire, 15 * 60000L);
-            if (!connected) {
-                connected = true;
-                dialog.dismiss();
-                Toast.makeText(activity,R.string.phone_connected,Toast.LENGTH_LONG).show();
-                changed.run();
+            } catch (Exception unavailable) {
+                main.post(() -> {
+                    if (!closed && dialog == prompt) prompt.setMessage(activity.getString(R.string.ip_pair_error));
+                });
             }
         });
     }
 
-    void close() {
+    private static Bitmap qrCode(String url) throws Exception {
+        var code = new QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 420, 420);
+        int[] pixels = new int[420*420];
+        for (int i = 0; i < pixels.length; i++)
+            pixels[i] = code.get(i%420,i/420) ? 0xff000000 : 0xffffffff;
+        return Bitmap.createBitmap(pixels,420,420,Bitmap.Config.RGB_565);
+    }
+
+    private void pairingChanged() {
         if (closed) return;
+        dismiss();
+        if (connected()) Toast.makeText(activity,R.string.phone_connected,Toast.LENGTH_LONG).show();
+        changed.run();
+    }
+
+    private void dismiss() {
+        main.removeCallbacks(expire);
+        access.cancel();
+        if (dialog != null) {
+            AlertDialog previous = dialog;
+            dialog = null;
+            previous.dismiss();
+        }
+    }
+
+    void disconnect() { access.revoke(null); }
+
+    void close() {
         closed = true;
+        access.close();
+        worker.shutdownNow();
         main.removeCallbacksAndMessages(null);
-        if (server != null) server.close();
+        PhoneServer listener = server;
+        if (listener != null) listener.close();
         settings.close();
-        if (dialog != null) dialog.dismiss();
-        if (connected) changed.run();
+        dismiss();
     }
 
     private InetAddress localAddress() throws Exception {
@@ -136,33 +204,4 @@ final class PhonePairing {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
-    private void serve(ImageView image, String tab) throws Exception {
-        InetAddress ip = localAddress();
-        String host = ip.getHostAddress();
-        HeldCertificate cert = new HeldCertificate.Builder().commonName("OTV")
-                .addSubjectAlternativeName(host).duration(24, TimeUnit.HOURS).build();
-        StringBuilder fingerprint = new StringBuilder();
-        for (byte b : MessageDigest.getInstance("SHA-256").digest(cert.certificate().getEncoded()))
-            fingerprint.append(String.format(Locale.ROOT, "%02X", b & 255));
-        var tls = new HandshakeCertificates.Builder().heldCertificate(cert).build();
-        try (SSLServerSocket listener = (SSLServerSocket) tls.sslContext().getServerSocketFactory()
-                .createServerSocket(0, 6, ip)) {
-            String origin = "https://" + host + ":" + listener.getLocalPort();
-            String token = secret();
-            server = new PhoneServer(listener,activity.getAssets(),settings,origin,token,this::touch,
-                    () -> main.post(this::close));
-            if (closed) { server.close(); return; }
-            var code = new QRCodeWriter().encode(origin + "/#" + token + "/" + tab, BarcodeFormat.QR_CODE, 420, 420);
-            int[] pixels = new int[420*420];
-            for (int i = 0; i < pixels.length; i++)
-                pixels[i] = code.get(i%420,i/420) ? 0xff000000 : 0xffffffff;
-            Bitmap qr = Bitmap.createBitmap(pixels,420,420,Bitmap.Config.RGB_565);
-            main.post(() -> {
-                if (closed) return;
-                image.setImageBitmap(qr);
-                dialog.setMessage(activity.getString(R.string.ip_pair_hint,fingerprint));
-            });
-            server.listen();
-        }
-    }
 }

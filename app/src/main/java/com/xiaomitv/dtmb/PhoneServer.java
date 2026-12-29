@@ -1,9 +1,9 @@
 package com.xiaomitv.dtmb;
 
-import android.content.res.AssetManager;
+import android.content.res.Resources;
 import org.json.JSONObject;
 
-import javax.net.ssl.SSLServerSocket;
+import java.net.ServerSocket;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -20,27 +20,23 @@ import java.util.concurrent.TimeUnit;
 
 /** Only packaged assets and same-origin JSON commands. No filesystem access or URL forwarding. */
 final class PhoneServer {
-    private final SSLServerSocket server;
-    private final AssetManager assets;
+    private final ServerSocket server;
+    private final Resources resources;
     private final PhoneSettings settings;
     private final String origin;
-    private final Runnable touch, disconnect;
+    private final PhoneAccess access;
     private final java.util.Set<Socket> sockets = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final java.util.concurrent.Semaphore uploading = new java.util.concurrent.Semaphore(1);
-    private String ticket;
-    private volatile String session;
     private final ThreadPoolExecutor clients = new ThreadPoolExecutor(3,3,10,TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(5));
 
-    PhoneServer(SSLServerSocket server, AssetManager assets, PhoneSettings settings, String origin,
-                String ticket, Runnable touch, Runnable disconnect) {
+    PhoneServer(ServerSocket server, Resources resources, PhoneSettings settings, String origin,
+                PhoneAccess access) {
         this.server = server;
-        this.assets = assets;
+        this.resources = resources;
         this.settings = settings;
         this.origin = origin;
-        this.ticket = ticket;
-        this.touch = touch;
-        this.disconnect = disconnect;
+        this.access = access;
     }
 
     void listen() throws IOException {
@@ -64,21 +60,15 @@ final class PhoneServer {
         }
     }
 
+    boolean isClosed() { return server.isClosed(); }
+
     void close() {
-        session = null;
         try { server.close(); } catch (IOException ignored) {}
         clients.shutdownNow();
         for (Socket socket : sockets) {
             try { socket.close(); } catch (IOException ignored) {}
         }
         sockets.clear();
-    }
-
-    private synchronized String claim(String key) {
-        if (ticket == null || !ticket.equals(key) || server.isClosed()) return null;
-        ticket = null;
-        session = PhonePairing.secret();
-        return session;
     }
 
     private void handle(Socket socket) throws Exception {
@@ -99,10 +89,12 @@ final class PhoneServer {
             String key = lines[i].substring(0,split).trim().toLowerCase(Locale.ROOT);
             if (headers.put(key,lines[i].substring(split+1).trim()) != null) throw new IOException();
         }
-        if (!origin.equals("https://" + headers.get("host")) || headers.containsKey("transfer-encoding"))
+        if (!origin.equals("http://" + headers.get("host")) || headers.containsKey("transfer-encoding"))
             throw new IOException();
         String file = switch (lines[0]) {
             case "GET / HTTP/1.1" -> "index.html";
+            case "GET /manifest.webmanifest HTTP/1.1" -> "manifest.webmanifest";
+            case "GET /icon.png HTTP/1.1", "GET /favicon.ico HTTP/1.1" -> "icon.png";
             case "GET /phone.js HTTP/1.1" -> "phone.js";
             case "GET /phone.css HTTP/1.1" -> "phone.css";
             case "GET /center.js HTTP/1.1" -> "center.js";
@@ -113,9 +105,11 @@ final class PhoneServer {
             default -> null;
         };
         if (file != null) {
-            String mime = file.endsWith(".html") ? "text/html" : file.endsWith(".css") ? "text/css"
+            String mime = file.endsWith(".webmanifest") ? "application/manifest+json"
+                    : file.endsWith(".png") ? "image/png" : file.endsWith(".html") ? "text/html" : file.endsWith(".css") ? "text/css"
                     : file.endsWith(".js") ? "text/javascript" : "text/plain";
-            try (InputStream asset = assets.open("phone/" + file)) {
+            try (InputStream asset = file.equals("icon.png") ? resources.openRawResource(R.drawable.tv_icon)
+                    : resources.getAssets().open("phone/" + file)) {
                 send(socket,200,mime,IptvNetwork.bytes(asset,256 * 1024));
             }
             return;
@@ -128,7 +122,7 @@ final class PhoneServer {
         int length = Integer.parseInt(headers.getOrDefault("content-length","0"));
         JSONObject command;
         if (upload) {
-            if (!key.equals(session) || !"application/octet-stream".equals(headers.get("content-type"))) {
+            if (!access.accepts(key) || !"application/octet-stream".equals(headers.get("content-type"))) {
                 json(socket,403,new JSONObject()); return;
             }
             String kind = headers.get("x-otv-file");
@@ -161,20 +155,17 @@ final class PhoneServer {
         }
         String action = command.getString("action");
         if ("pair".equals(action)) {
-            String auth = claim(key);
+            String auth = access.claim(key);
             if (auth == null) { json(socket,403,new JSONObject()); return; }
-            touch.run();
             json(socket,200,new JSONObject().put("session",auth));
             return;
         }
-        if (key == null || !key.equals(session)) { json(socket,403,new JSONObject()); return; }
+        if (key == null || !access.accepts(key)) { json(socket,403,new JSONObject()); return; }
         if ("disconnect".equals(action)) {
+            access.revoke(key);
             json(socket,200,new JSONObject());
-            disconnect.run();
             return;
         }
-        // An idle browser left on the home tab must not keep a pairing alive.
-        if (!command.optBoolean("passive") || !("live".equals(action) || "state".equals(action))) touch.run();
         try {
             JSONObject result = settings.execute(command).get(100, TimeUnit.SECONDS);
             json(socket,200,result);
@@ -193,7 +184,7 @@ final class PhoneServer {
                 + "\r\nContent-Type: " + mime + "; charset=utf-8\r\nContent-Length: " + data.length
                 + "\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n"
                 + "X-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; "
-                + "script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
+                + "img-src 'self'; manifest-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
                 + "base-uri 'none'; form-action 'none'\r\n\r\n";
         socket.getOutputStream().write(header.getBytes(StandardCharsets.US_ASCII));
         socket.getOutputStream().write(data);

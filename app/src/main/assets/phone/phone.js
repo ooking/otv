@@ -3,7 +3,7 @@
 // Subscription links and proxy credentials are never part of the state snapshot.
 const $ = selector => document.querySelector(selector);
 const content = $('#content'), sheet = $('#sheet'), body = $('#sheet-body');
-const tabs = {home:'首页', channels:'频道', groups:'分组', guide:'节目表', feeds:'订阅', proxy:'订阅', settings:'设置'};
+const tabs = {home:'首页', channels:'频道', manage:'编辑频道', groups:'分组', guide:'节目表', feeds:'订阅', proxy:'订阅', settings:'设置'};
 const policies = {auto:'自动选择', direct:'仅直连', proxy:'仅代理'};
 const [ticket, initial] = location.hash.slice(1).split('/');
 history.replaceState(null, '', '/');
@@ -94,24 +94,48 @@ function dismiss() {
 $('#cancel').onclick = $('.scrim').onclick = () => { if (!busy) dismiss(); };
 document.addEventListener('keydown',e => { if (e.key==='Escape' && !busy) dismiss(); });
 
+async function pair(key) {
+    const grant = await api('pair',{},key);
+    auth = grant.session;
+    try { localStorage.setItem('otv',auth); } catch {}
+}
 function end() {
     ended = true;
     probes.clear();
     clearTimeout(homeTimer);
-    auth = '';
     state = null;
-    try { sessionStorage.removeItem('otv'); } catch {}
+    try { if (localStorage.getItem('otv')===auth) localStorage.removeItem('otv'); } catch {}
+    auth = '';
     dismiss();
+    $('#edit').hidden = true;
     $('nav').hidden = $('#session').hidden = true;
     $('#title').textContent = 'OTV';
     $('#model').textContent = '连接已断开';
-    content.replaceChildren(list(row('请在电视上重新扫码','打开 OTV 菜单，选择「手机设置」。')));
+    const code=field('配对码','','6 位数字');
+    Object.assign(code.input,{inputMode:'numeric',maxLength:6});
+    const connect=()=>{
+        if (busy) return;
+        if (!/^\d{6}$/.test(code.input.value)) { toast('请输入 6 位配对码'); return; }
+        ended=false;
+        task(async()=>{
+            await pair(code.input.value);
+            await read();
+            navigate('home');
+        },'正在配对…','连接失败，请刷新页面重试。');
+    };
+    code.input.onkeydown=e=>{ if (e.key==='Enter') connect(); };
+    content.replaceChildren(title('连接电视'),list(code.label,row('配对',null,connect,null,'tint center')),
+        foot('在电视上打开「手机设置」，如已配对请选择「重新扫码」。输入屏幕上的配对码，或直接扫码。新配对会替换原设备。'),
+        foot('仅在可信内网使用，HTTP 明文传输。'));
 }
 async function api(action,data={},key=auth) {
     const response = await fetch('/api',{method:'POST',cache:'no-store',
         headers:{'Content-Type':'application/json','X-OTV':key},
         body:JSON.stringify({action,...data})});
-    if (response.status===403) end();
+    if (response.status===403 && action==='pair') {
+        end();
+        $('#model').textContent='配对码无效或已过期，请重新打开电视配对页';
+    } else if (response.status===403 && key===auth) end();
     if (!response.ok) throw Error('request');
     return response.json();
 }
@@ -161,15 +185,20 @@ function navigate(key) {
 function render() {
     $('#title').textContent = tabs[tab];
     clearTimeout(homeTimer);
-    const parent = tab==='proxy'?'feeds':tab==='groups'?'channels':tab;
+    const editing = tab==='manage' || tab==='groups';
+    const parent = tab==='proxy'?'feeds':editing?'channels':tab;
+    $('#edit').hidden = parent!=='channels';
+    $('#edit').textContent = editing?'完成':'编辑';
+    $('#edit').onclick = ()=>navigate(editing?'channels':'manage');
+    $('#session').hidden = parent==='channels';
     for (const b of $('nav').children) b.setAttribute('aria-selected',String(b.dataset.tab===parent));
     content.replaceChildren();
     if (tab === 'home') home();
     else if (tab === 'guide') programGuide();
     else if (tab === 'settings') settingsPage();
     else if (parent === 'channels') {
-        content.append(segments({channels:'全部频道',groups:'分组管理'},tab,navigate));
-        if (tab==='groups') groups(); else channels();
+        if (editing) content.append(segments({manage:'全部频道',groups:'分组管理'},tab,navigate));
+        if (tab==='groups') groups(); else channels(editing);
     } else {
         content.append(segments({feeds:'IPTV 直播源',proxy:'Clash 代理'},tab,navigate));
         feeds(tab==='proxy');
@@ -184,7 +213,10 @@ $('#session').onclick = () => {
     show('连接管理',null,null,list(row(state.device,'此手机已连接 OTV'),
         row('从电视刷新',null,() => task(async () => { await read(); dismiss(); render(); },'正在刷新…'),null,'tint'),
         row('断开连接',null,() => task(async () => { await api('disconnect'); end(); },'正在断开…'),null,'danger')),
-        foot('闲置 15 分钟或离开 OTV 后自动断开。'),title('界面参考'),list(license));
+        foot('电视会记住这台手机。断开连接后需要重新配对。HTTP 明文传输，仅限可信内网。'),
+        title('添加到主屏幕'),list(row('iPhone · Safari','轻点分享，选择「添加到主屏幕」。'),
+        row('Android · Chrome','打开右上角菜单，选择「添加到主屏幕」或「创建快捷方式」。')),
+        foot('下次打开 OTV 后可从桌面访问。若电视 IP 地址改变，请重新扫码。'),title('界面参考'),list(license));
 };
 
 function routeName(value) {
@@ -251,7 +283,7 @@ function feeds(proxy) {
     }),add),foot(proxy?'支持含节点的 Clash YAML 和常见 Base64 节点订阅。只导入节点，不导入远程控制和系统代理设置。':
         '粘贴 M3U 或 M3U8 频道列表，预览后保存。订阅由电视获取，手机无需安装应用。'));
     if (!proxy) content.append(title('电视上的频道'),list(
-        row('频道管理','收藏、隐藏或拖动排序',()=>navigate('channels'),String(state.channels.length)),
+        row('频道管理','收藏、隐藏或拖动排序',()=>navigate('manage'),String(state.channels.length)),
         row('分组管理','重命名和调整顺序',()=>navigate('groups'),String(state.groups.length))));
 }
 function manage(f) {
@@ -363,7 +395,17 @@ function channelSettings(c,index) {
             index:to===index ? undefined : to});
     },...controls,foot('名称留空恢复原名。节目表 ID 在下次导入时生效。台标和线路单独保存。'));
 }
-function channels() {
+function updatePlayingTiles() {
+    for (const tile of content.querySelectorAll('.agrid .atile')) {
+        const c=state.channels[tile.dataset.index];
+        const current=c.id===state.current;
+        if (tile.classList.contains('now')!==current) {
+            tile.classList.toggle('now',current);
+            tile.querySelector('.corner').textContent=current?'正在播放':c.feed==='0'?'DTMB':'IPTV';
+        }
+    }
+}
+function channels(editing) {
     if (!state.channels.length) {
         content.append(list(row('暂无频道','添加 IPTV 订阅或在电视上完成地面搜台。',()=>navigate('feeds'))));
         return;
@@ -372,10 +414,10 @@ function channels() {
     search.type='search';
     search.value=query;
     search.placeholder='搜索频道、台号或分组';
-    const batch = batchEditor();
+    const batch = editing ? batchEditor() : null;
     const filters = el('div','filters'), grid = el('div','agrid'), more = list();
     more.classList.add('more');
-    const options = [['all','全部'],['favorite','收藏'],['hidden','已隐藏'],['0','DTMB'],
+    const options = [['all','全部'],['favorite','收藏'],...(editing?[['hidden','已隐藏']]:[]),['0','DTMB'],
         ...state.feeds.filter(f=>!f.proxy&&f.enabled).map(f=>[f.id,f.name])];
     if (!options.some(([key])=>key===filter)) filter='all';
     const aliases = new Map(state.groups.map(g=>[g.name,g.alias||g.name]));
@@ -389,6 +431,7 @@ function channels() {
         let count = 0;
         const q = query.toLowerCase().trim();
         state.channels.forEach((c,index) => {
+            if (!editing && c.hidden) return;
             if (filter!=='all' && !(filter==='favorite'?c.favorite:filter==='hidden'?c.hidden:c.feed===filter)) return;
             if (q && !(c.name+' '+c.number+' '+(aliases.get(c.group)||'')).toLowerCase().includes(q)) return;
             if (++count>limit) return;
@@ -399,7 +442,8 @@ function channels() {
             face.append(el('span','corner',c.hidden?'已隐藏':current?'正在播放':c.feed==='0'?'DTMB':'IPTV'));
             if (c.favorite) face.append(el('span','star','★'));
             append(tile,face,el('span','n',c.name));
-            batch.bind(tile,c,()=>channelSettings(c,index));
+            if (editing) batch.bind(tile,c,()=>channelSettings(c,index));
+            else tile.onclick=()=>remote('select',c.id);
             tiles.push(tile);
         });
         grid.replaceChildren(...tiles);
@@ -411,8 +455,12 @@ function channels() {
     }
     search.oninput=()=>{ query=search.value; limit=60; fill(); };
     fill();
-    dragSort(grid);
-    content.append(search,filters,batch.bar,grid,more,foot('长按频道后拖动可调整顺序。点按可收藏、隐藏、设置位置或更换线路。'));
+    content.append(search,filters);
+    if (editing) {
+        dragSort(grid);
+        content.append(batch.bar);
+    }
+    content.append(grid,more,foot(editing?'长按频道后拖动可调整顺序。点按可收藏、隐藏、设置位置或更换线路。':'点按频道即可在电视上播放。'));
 }
 function dragSort(grid) {
     let gesture=null, blockClickUntil=0;
@@ -465,11 +513,9 @@ function dragSort(grid) {
 
 task(async () => {
     if (ticket) {
-        const grant = await api('pair',{},ticket);
-        auth = grant.session;
-        try { sessionStorage.setItem('otv',auth); } catch {}
+        await pair(ticket);
     } else {
-        try { auth=sessionStorage.getItem('otv'); } catch {}
+        try { auth=localStorage.getItem('otv'); } catch {}
     }
     if (!auth) { end(); return; }
     await read();
