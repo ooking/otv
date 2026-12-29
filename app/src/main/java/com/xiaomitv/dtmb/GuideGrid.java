@@ -1,16 +1,14 @@
 package com.xiaomitv.dtmb;
 
-import android.app.AlertDialog;
+import android.app.Activity;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
-import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
-import android.util.LruCache;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -28,6 +26,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
@@ -36,30 +35,41 @@ import java.util.function.Function;
 
 import static com.xiaomitv.dtmb.GuideTimeline.HOUR;
 import static com.xiaomitv.dtmb.GuideTimeline.TICK;
-import static com.xiaomitv.dtmb.GuideTimeline.WINDOW;
 
+/**
+ * tvOS 影院玻璃风电子节目表（EPG）：
+ * 半透明暗色毛玻璃叠在直播画面之上，顶部悬浮 Hero 详情 + 日期胶囊，
+ * 中部为横向时间轴 × 纵向频道行圆角卡片矩阵，配当前时间发光竖线。
+ */
 final class GuideGrid extends LinearLayout {
-    private final Context context;
+    // 2 小时时间视窗让 15~30 分钟短节目也有充裕宽度完整展示标题
+    private static final long VISIBLE_SPAN = 2 * HOUR;
+    private static final long HALF_HOUR = HOUR / 2;
+
+    private final Activity activity;
     private final String noProgramText;
-    private final String rulerTimeText;
     private final String cellLiveTagText;
     private final TvStyle style;
     private final TvScreen.Actions actions;
     private final ProgramReminders reminders;
     private final DateTimeFormatter dayFormat;
-    private final DateFormat clockFormat;
-    private final DateFormat hourFormat;
+    private final DateTimeFormatter shortDayFormat;
+    private final SimpleDateFormat clockFormat;
+    private final SimpleDateFormat halfHourFormat;
     private final DateFormat timeFormat;
 
-    // 顶部 Header 控件
-    private final TextView groupPill;
-    private final TextView heroMeta;
+    // 顶部紧凑 Hero 区
+    private final TextView heroNumBadge;
+    private final TextView heroChannelName;
+    private final TextView heroTimeSpan;
     private final TextView heroLiveTag;
     private final TextView reminderTag;
+    private final TextView heroTitle;
     private final TextView heroSynopsis;
-    private final TextView clockView;
+    private final TextView groupChip;
+    private final TvComponents.PillBar dayBar;
 
-    // 中间节目表矩阵
+    // 中部横向时间轴矩阵
     private final MatrixView matrix;
 
     private List<Channel> channels = Collections.emptyList();
@@ -72,108 +82,120 @@ final class GuideGrid extends LinearLayout {
     private long latest;
     private long now;
 
-    // 矩阵绘制参数
-    private final int rulerWidth;
-    private final int columnWidth;
-    private final int headerHeight;
-    private final int hourHeight;
+    // 矩阵绘制几何参数
+    private final int channelColWidth;
+    private final int rulerHeight;
+    private final int rowHeight;
+    private final int rowGap;
 
-    GuideGrid(Context context, TvStyle style, TvScreen.Actions actions, ProgramReminders reminders) {
-        super(context);
-        this.context = context;
+    GuideGrid(Activity activity, TvStyle style, TvScreen.Actions actions, ProgramReminders reminders) {
+        super(activity);
+        this.activity = activity;
         this.style = style;
         this.actions = actions;
         this.reminders = reminders;
-        this.noProgramText = context.getString(R.string.sidebar_no_program);
-        this.rulerTimeText = context.getString(R.string.guide_ruler_time);
-        this.cellLiveTagText = context.getString(R.string.guide_live_tag);
-        Locale locale = AppLanguage.activeLocale(context);
+        this.noProgramText = activity.getString(R.string.sidebar_no_program);
+        this.cellLiveTagText = activity.getString(R.string.guide_live_tag);
+        Locale locale = AppLanguage.activeLocale(activity);
         dayFormat = DateTimeFormatter.ofPattern("MM/dd (E)", locale);
-        this.clockFormat = new SimpleDateFormat(context.getString(R.string.guide_clock_format), locale);
-        this.hourFormat = new SimpleDateFormat(context.getString(R.string.guide_hour_format), locale);
+        shortDayFormat = DateTimeFormatter.ofPattern("MM/dd", locale);
+        clockFormat = new SimpleDateFormat("HH:mm", locale);
+        halfHourFormat = new SimpleDateFormat("HH:mm", locale);
+        timeFormat = android.text.format.DateFormat.getTimeFormat(activity);
+
         setOrientation(VERTICAL);
-        setBackgroundColor(TvStyle.BG_DARK);
+        // 100% 不透明深色影院渐变底，紧凑边距把最大空间留给节目表网格
+        setBackground(style.epgBackdrop());
+        setPadding(style.insetX(), style.dp(14), style.insetX(), style.dp(10));
         setFocusable(true);
         setFocusableInTouchMode(true);
-        timeFormat = android.text.format.DateFormat.getTimeFormat(context);
 
-        rulerWidth = style.dp(52);
-        columnWidth = style.dp(168);
-        headerHeight = style.dp(44);
-        hourHeight = style.dp(150);
+        channelColWidth = style.dp(168);
+        rulerHeight = style.dp(32);
+        rowHeight = style.dp(58);
+        rowGap = style.dp(7);
 
-        // 1. 构建顶部 Header 区域（图 3 风格）
-        LinearLayout header = new LinearLayout(context);
-        header.setOrientation(HORIZONTAL);
-        header.setPadding(style.dp(20), style.dp(14), style.dp(20), style.dp(12));
-        header.setBackgroundColor(0xf5171920);
+        // 1. 顶部紧凑双行 Hero 区：最大程度释放下方节目表矩阵高度
+        LinearLayout header = new LinearLayout(activity);
+        header.setOrientation(VERTICAL);
+        header.setPadding(0, 0, 0, style.dp(8));
 
-        // 左侧：当前选中节目的详细信息
-        LinearLayout centerHero = new LinearLayout(context);
-        centerHero.setOrientation(VERTICAL);
-        centerHero.setPadding(0, 0, style.dp(16), 0);
+        // 第一行：左侧[台号 + 频道 + 节目标题 + LIVE/预约]，右侧[分组胶囊 + 日期胶囊]
+        LinearLayout topLine = new LinearLayout(activity);
+        topLine.setOrientation(HORIZONTAL);
+        topLine.setGravity(Gravity.CENTER_VERTICAL);
 
-        LinearLayout metaRow = new LinearLayout(context);
-        metaRow.setOrientation(HORIZONTAL);
-        metaRow.setGravity(Gravity.CENTER_VERTICAL);
-        metaRow.setPadding(0, style.dp(4), 0, style.dp(4));
+        heroNumBadge = TvComponents.channelNumberBadge(activity, style, false);
+        topLine.addView(heroNumBadge);
 
-        heroMeta = style.text(14, TvStyle.MUTED, true);
-        style.trim(heroMeta, 1);
-        heroMeta.setLines(1);
-        metaRow.addView(heroMeta, new LinearLayout.LayoutParams(-2, -2, 1f));
+        heroChannelName = style.text(14, 0xd8ffffff, true);
+        style.trim(heroChannelName, 1);
+        LayoutParams chLp = new LayoutParams(-2, -2);
+        chLp.leftMargin = style.dp(8);
+        topLine.addView(heroChannelName, chLp);
 
-        heroLiveTag = style.text(11, TvStyle.LIVE_TEXT, true);
-        heroLiveTag.setText(R.string.guide_live_tag);
-        style.styleLiveBadge(heroLiveTag, false);
-        LinearLayout.LayoutParams tagParams = new LinearLayout.LayoutParams(-2, -2);
-        tagParams.leftMargin = style.dp(10);
-        metaRow.addView(heroLiveTag, tagParams);
-        reminderTag = style.text(12, TvStyle.GOLD_GUIDE, true);
-        style.setLeadingIcon(reminderTag, R.drawable.ic_reminder, 14, 4);
+        heroTitle = style.text(19, TvStyle.TEXT, true);
+        style.trim(heroTitle, 1);
+        LayoutParams titleLp = new LayoutParams(0, -2, 1f);
+        titleLp.leftMargin = style.dp(10);
+        topLine.addView(heroTitle, titleLp);
+
+        heroLiveTag = TvComponents.liveBadge(activity, style, cellLiveTagText, false);
+        LayoutParams tagLp = new LayoutParams(-2, -2);
+        tagLp.leftMargin = style.dp(8);
+        topLine.addView(heroLiveTag, tagLp);
+
+        reminderTag = TvComponents.reminderBadge(activity, style);
         reminderTag.setVisibility(GONE);
-        metaRow.addView(reminderTag, tagParams);
-        centerHero.addView(metaRow, new LinearLayout.LayoutParams(-2, -2));
+        topLine.addView(reminderTag, tagLp);
 
-        heroSynopsis = style.text(14, 0xffa0a4b5, false);
-        style.trim(heroSynopsis, 2);
-        Paint.FontMetricsInt synopsisMetrics = heroSynopsis.getPaint().getFontMetricsInt();
-        int synopsisHeight = 2 * heroSynopsis.getLineHeight()
-                + synopsisMetrics.ascent - synopsisMetrics.top + synopsisMetrics.bottom - synopsisMetrics.descent;
-        centerHero.addView(heroSynopsis, new LinearLayout.LayoutParams(-1, synopsisHeight));
-        header.addView(centerHero, new LinearLayout.LayoutParams(0, -2, 1f));
+        groupChip = TvComponents.glassChip(activity, style, "");
+        LayoutParams grpLp = new LayoutParams(-2, -2);
+        grpLp.leftMargin = style.dp(10);
+        topLine.addView(groupChip, grpLp);
 
-        // 右侧：系统时钟与频道分类
-        LinearLayout rightGroup = new LinearLayout(context);
-        rightGroup.setOrientation(VERTICAL);
-        rightGroup.setGravity(Gravity.END | Gravity.TOP);
+        dayBar = new TvComponents.PillBar(activity, style);
+        dayBar.setSelectOnFocus(false);
+        dayBar.setOnSelect(this::selectDayKey);
+        LayoutParams dayLp = new LayoutParams(-2, -2);
+        dayLp.leftMargin = style.dp(8);
+        topLine.addView(dayBar.view, dayLp);
 
-        clockView = style.text(13, TvStyle.MUTED, false);
-        rightGroup.addView(clockView, new LinearLayout.LayoutParams(-2, -2));
+        header.addView(topLine, new LayoutParams(-1, -2));
 
-        groupPill = style.text(13, TvStyle.TEXT, true);
-        groupPill.setPadding(style.dp(12), style.dp(5), style.dp(12), style.dp(5));
-        groupPill.setBackground(style.surface(TvStyle.PILL_DEFAULT, 12, TvStyle.TILE_BORDER));
-        LinearLayout.LayoutParams groupParams = new LinearLayout.LayoutParams(-2, -2);
-        groupParams.topMargin = style.dp(6);
-        rightGroup.addView(groupPill, groupParams);
-        TextView dayHint = style.text(12, TvStyle.MUTED, false);
-        dayHint.setText(R.string.guide_day_hint);
-        dayHint.setPadding(0, style.dp(4), 0, 0);
-        rightGroup.addView(dayHint);
-        header.addView(rightGroup, new LinearLayout.LayoutParams(style.dp(180), -2));
+        // 第二行：精炼单行[起止时间 + 简介]（按 OK 可查看完整简介与预约）
+        LinearLayout subLine = new LinearLayout(activity);
+        subLine.setOrientation(HORIZONTAL);
+        subLine.setGravity(Gravity.CENTER_VERTICAL);
+        subLine.setPadding(0, style.dp(5), 0, 0);
 
+        heroTimeSpan = style.text(13, TvStyle.ACCENT, true);
+        heroTimeSpan.setFontFeatureSettings("tnum");
+        style.trim(heroTimeSpan, 1);
+        subLine.addView(heroTimeSpan);
+
+        heroSynopsis = style.text(13, 0xb0d4dce8, false);
+        style.trim(heroSynopsis, 1);
+        LayoutParams synLp = new LayoutParams(0, -2, 1f);
+        synLp.leftMargin = style.dp(12);
+        subLine.addView(heroSynopsis, synLp);
+
+        header.addView(subLine, new LayoutParams(-1, -2));
         addView(header, new LayoutParams(-1, -2));
 
-        // 2. 中间：矩阵视图
-        matrix = new MatrixView(context);
+        // 2. 中部：横向时间轴 × 纵向频道行矩阵（去掉页脚，占满剩余全部空间）
+        matrix = new MatrixView(activity);
+        dayBar.setOnMoveOut(null, () -> {
+            requestFocus();
+            matrix.invalidate();
+        });
         addView(matrix, new LayoutParams(-1, 0, 1f));
     }
 
     void show(List<Channel> channels, long playingId, boolean onlyFavorites,
               Function<Channel, List<Program>> schedules) {
         cursor = System.currentTimeMillis();
-        windowStart = hourOf(cursor);
+        windowStart = halfHourOf(cursor);
         this.channels = Collections.emptyList();
         matrix.resetScroll();
         update(channels, playingId, onlyFavorites, schedules);
@@ -189,11 +211,13 @@ final class GuideGrid extends LinearLayout {
         this.schedules = schedules;
         now = System.currentTimeMillis();
         earliest = now - GuideCache.HISTORY;
-        groupPill.setText(actions.groupLabel());
+        groupChip.setText(actions.groupLabel());
 
         if (channels.isEmpty()) {
-            clockView.setText(clockFormat.format(new Date(now)));
-            heroMeta.setText(onlyFavorites ? context.getString(R.string.empty_no_favorites) : noProgramText);
+            heroNumBadge.setText("—");
+            heroChannelName.setText("");
+            heroTimeSpan.setText("");
+            heroTitle.setText(onlyFavorites ? activity.getString(R.string.empty_no_favorites) : noProgramText);
             heroLiveTag.setVisibility(GONE);
             reminderTag.setVisibility(GONE);
             heroSynopsis.setText("");
@@ -201,7 +225,7 @@ final class GuideGrid extends LinearLayout {
             return;
         }
 
-        latest = hourOf(now) + WINDOW;
+        latest = halfHourOf(now) + VISIBLE_SPAN;
         for (Channel channel : channels) {
             List<Program> schedule = schedules.apply(channel);
             if (!schedule.isEmpty()) {
@@ -211,12 +235,38 @@ final class GuideGrid extends LinearLayout {
         }
 
         cursor = Math.max(earliest, Math.min(cursor, latest - 1));
-        if (cursor < windowStart || cursor >= windowStart + WINDOW) windowStart = hourOf(cursor);
+        if (cursor < windowStart || cursor >= windowStart + VISIBLE_SPAN) windowStart = halfHourOf(cursor);
         int index = channelIndex(selectedId);
         selectedChannelIndex = index >= 0 ? index : Math.max(0, channelIndex(playingId));
 
+        refreshDayBar();
         renderHeader();
         matrix.ensureVisible();
+        matrix.invalidate();
+    }
+
+    private void refreshDayBar() {
+        ZoneId zone = ZoneId.systemDefault();
+        LocalDate today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate();
+        LocalDate selected = Instant.ofEpochMilli(cursor).atZone(zone).toLocalDate();
+        List<TvComponents.PillBar.Item> days = new ArrayList<>();
+        for (int offset = -1; offset <= 2; offset++) {
+            LocalDate d = today.plusDays(offset);
+            String prefix = offset == -1 ? "昨天 " : offset == 0 ? "今天 " : offset == 1 ? "明天 " : "";
+            days.add(new TvComponents.PillBar.Item(d.toString(), prefix + shortDayFormat.format(d)));
+        }
+        dayBar.setItems(days, selected.toString());
+    }
+
+    private void selectDayKey(String isoDate) {
+        if (channels.isEmpty()) return;
+        ZoneId zone = ZoneId.systemDefault();
+        LocalDate target = LocalDate.parse(isoDate);
+        LocalDate today = Instant.ofEpochMilli(System.currentTimeMillis()).atZone(zone).toLocalDate();
+        cursor = target.equals(today) ? System.currentTimeMillis()
+                : GuideTimeline.onDay(cursor, target, zone, earliest, latest);
+        windowStart = halfHourOf(cursor);
+        renderHeader();
         matrix.invalidate();
     }
 
@@ -226,22 +276,27 @@ final class GuideGrid extends LinearLayout {
         LocalDate first = Instant.ofEpochMilli(earliest).atZone(zone).toLocalDate();
         LocalDate last = Instant.ofEpochMilli(latest - 1).atZone(zone).toLocalDate();
         LocalDate selected = Instant.ofEpochMilli(cursor).atZone(zone).toLocalDate();
-        String[] labels = new String[(int) (last.toEpochDay() - first.toEpochDay()) + 2];
-        labels[0] = context.getString(R.string.guide_now);
-        for (int i = 1; i < labels.length; i++) labels[i] = dayFormat.format(first.plusDays(i - 1));
-        int checked = (int) (selected.toEpochDay() - first.toEpochDay()) + 1;
-        new AlertDialog.Builder(context).setTitle(R.string.guide_choose_day)
-                .setSingleChoiceItems(labels, checked, (dialog, index) -> {
-                    dialog.dismiss();
-                    if (channels.isEmpty()) return;
-                    cursor = index == 0 ? System.currentTimeMillis()
-                            : GuideTimeline.onDay(cursor, first.plusDays(index - 1), zone, earliest, latest);
-                    windowStart = hourOf(cursor);
-                    matrix.resetScroll();
-                    renderHeader();
-                    restoreFocus();
-                })
-                .setNegativeButton(R.string.action_back, null).show();
+
+        List<TvComponents.ChoiceSheet.Option> options = new ArrayList<>();
+        options.add(new TvComponents.ChoiceSheet.Option(activity.getString(R.string.guide_now), false, () -> {
+            cursor = System.currentTimeMillis();
+            windowStart = halfHourOf(cursor);
+            refreshDayBar();
+            renderHeader();
+            restoreFocus();
+        }));
+        long spanDays = last.toEpochDay() - first.toEpochDay();
+        for (int i = 0; i <= spanDays; i++) {
+            LocalDate d = first.plusDays(i);
+            options.add(new TvComponents.ChoiceSheet.Option(dayFormat.format(d), d.equals(selected), () -> {
+                cursor = GuideTimeline.onDay(cursor, d, zone, earliest, latest);
+                windowStart = halfHourOf(cursor);
+                refreshDayBar();
+                renderHeader();
+                restoreFocus();
+            }));
+        }
+        TvComponents.ChoiceSheet.show(activity, style, activity.getString(R.string.guide_choose_day), "", options);
     }
 
     void restoreFocus() {
@@ -251,15 +306,24 @@ final class GuideGrid extends LinearLayout {
     }
 
     boolean handleKey(KeyEvent event) {
+        if (dayBar.containsFocus()) return false;
         int key = event.getKeyCode();
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             switch (key) {
-                case KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    moveVertical(key == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1);
+                case KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (selectedChannelIndex == 0) {
+                        dayBar.focusActive();
+                        return true;
+                    }
+                    moveChannel(-1);
+                    return true;
+                }
+                case KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    moveChannel(1);
                     return true;
                 }
                 case KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    moveHorizontal(key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+                    moveTime(key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
                     return true;
                 }
                 case KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
@@ -271,7 +335,15 @@ final class GuideGrid extends LinearLayout {
         return false;
     }
 
-    private void moveVertical(int direction) {
+    private void moveChannel(int direction) {
+        if (channels.isEmpty()) return;
+        selectedChannelIndex = (selectedChannelIndex + direction + channels.size()) % channels.size();
+        renderHeader();
+        matrix.ensureVisible();
+        matrix.invalidate();
+    }
+
+    private void moveTime(int direction) {
         if (channels.isEmpty()) return;
         Slot slot = slotAt(selectedChannelIndex, cursor);
         if (direction > 0) {
@@ -280,17 +352,10 @@ final class GuideGrid extends LinearLayout {
             cursor = slot.program() == null ? Math.max(cursor - TICK, slot.start() - 1) : slot.start() - 1;
         }
         cursor = Math.max(earliest, Math.min(cursor, latest - 1));
-        while (cursor < windowStart) windowStart -= HOUR;
-        while (cursor >= windowStart + WINDOW) windowStart += HOUR;
+        while (cursor < windowStart) windowStart -= HALF_HOUR;
+        while (cursor >= windowStart + VISIBLE_SPAN) windowStart += HALF_HOUR;
 
-        renderHeader();
-        matrix.ensureVisible();
-        matrix.invalidate();
-    }
-
-    private void moveHorizontal(int direction) {
-        if (channels.isEmpty()) return;
-        selectedChannelIndex = (selectedChannelIndex + direction + channels.size()) % channels.size();
+        refreshDayBar();
         renderHeader();
         matrix.ensureVisible();
         matrix.invalidate();
@@ -307,21 +372,14 @@ final class GuideGrid extends LinearLayout {
         } else if (program != null) {
             actions.programDetails(channel, program);
         } else if (slot.start() > currentTime || channel.id() == playingId) {
-            // 未来空白时段或当前正在播放频道的空白时段，直接打开导入 XMLTV 节目表弹窗
             actions.importXmlTv();
         } else {
-            // 其他频道的当前/过往空白时段，提供切台或导入 XMLTV 二选一
-            new AlertDialog.Builder(context)
-                    .setTitle(channel.label())
-                    .setItems(new String[]{
-                            context.getString(R.string.guide_empty_slot_switch_channel),
-                            context.getString(R.string.option_import_xmltv)
-                    }, (dialog, which) -> {
-                        if (which == 0) actions.select(channel);
-                        else actions.importXmlTv();
-                    })
-                    .setNegativeButton(R.string.action_cancel, null)
-                    .show();
+            List<TvComponents.ChoiceSheet.Option> options = new ArrayList<>();
+            options.add(new TvComponents.ChoiceSheet.Option(
+                    activity.getString(R.string.guide_empty_slot_switch_channel), false, () -> actions.select(channel)));
+            options.add(new TvComponents.ChoiceSheet.Option(
+                    activity.getString(R.string.option_import_xmltv), false, actions::importXmlTv));
+            TvComponents.ChoiceSheet.show(activity, style, channel.label(), "", options);
         }
     }
 
@@ -331,18 +389,17 @@ final class GuideGrid extends LinearLayout {
         Program program = slot.program();
 
         now = System.currentTimeMillis();
-        clockView.setText(clockFormat.format(new Date(now)));
-        long dateTime = program == null ? cursor : program.start();
-        String day = dayFormat.format(Instant.ofEpochMilli(dateTime).atZone(ZoneId.systemDefault()));
-        String heading = day + "   " + channel.name() + "   ";
+        String numStr = channel.number().isEmpty() ? String.valueOf(channel.id()) : channel.number();
+        heroNumBadge.setText(numStr);
+        heroChannelName.setText(channel.name());
         reminderTag.setVisibility(GONE);
 
         if (program != null) {
             long minutes = Math.max(1, (program.end() - program.start()) / 60000L);
-            String timeSpan = heading + timeFormat.format(new Date(program.start())) + " ~ "
-                    + timeFormat.format(new Date(program.end())) + " "
-                    + context.getString(R.string.guide_duration_minutes, minutes);
-            heroMeta.setText(timeSpan + "   " + program.title());
+            heroTimeSpan.setText(timeFormat.format(new Date(program.start())) + " – "
+                    + timeFormat.format(new Date(program.end())) + " · "
+                    + activity.getString(R.string.guide_duration_minutes, minutes));
+            heroTitle.setText(program.title());
             boolean isLive = now >= program.start() && now < program.end();
             heroLiveTag.setVisibility(isLive ? VISIBLE : GONE);
             if (program.start() > now) {
@@ -351,16 +408,13 @@ final class GuideGrid extends LinearLayout {
                 reminderTag.setVisibility(VISIBLE);
             }
             String desc = program.description();
-            heroSynopsis.setText(TextUtils.isEmpty(desc) ? context.getString(R.string.guide_no_description) : desc);
+            heroSynopsis.setText(TextUtils.isEmpty(desc) ? activity.getString(R.string.guide_no_description) : desc);
         } else {
-            heroMeta.setText(heading + timeFormat.format(new Date(cursor)));
+            heroTimeSpan.setText(timeFormat.format(new Date(cursor)));
+            heroTitle.setText(noProgramText);
             heroLiveTag.setVisibility(GONE);
             heroSynopsis.setText(R.string.guide_no_epg_slot);
         }
-    }
-
-    private Slot slotAt(int channelIndex, long time) {
-        return GuideTimeline.slotAt(schedules.apply(channels.get(channelIndex)), time, earliest, latest);
     }
 
     private int channelIndex(long id) {
@@ -370,339 +424,244 @@ final class GuideGrid extends LinearLayout {
         return -1;
     }
 
-    private long hourOf(long time) {
-        ZonedDateTime local = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault());
-        return local.withMinute(0).withSecond(0).withNano(0).toInstant().toEpochMilli();
+    private Slot slotAt(int channelIndex, long time) {
+        return GuideTimeline.slotAt(schedules.apply(channels.get(channelIndex)), time, earliest, latest);
     }
 
-    private record ProgramTitle(String text, int width, int maxLines) {}
+    private long halfHourOf(long time) {
+        ZonedDateTime dt = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault());
+        int minute = dt.getMinute() >= 30 ? 30 : 0;
+        return dt.withMinute(minute).withSecond(0).withNano(0).toInstant().toEpochMilli();
+    }
 
-    // 绘制矩阵的主体 View
+    /**
+     * tvOS 横向时间轴 × 纵向频道行自定义画布：
+     * 渲染左侧圆角频道胶囊、右侧圆角节目卡片、焦点高亮与天蓝色当前时间发光线。
+     */
     private final class MatrixView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint titlePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final LruCache<ProgramTitle, StaticLayout> programTitles = new LruCache<>(96);
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint text = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint subText = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint badgeText = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
-        private final int titleLineHeight;
-        private final Drawable bell;
-
-        private int scrollX = 0;
-        private int scrollY = 0;
+        private final float radius = style.dp(12);
+        private final float cellGap = style.dp(6);
+        private int scrollY;
 
         MatrixView(Context context) {
             super(context);
-            bell = context.getDrawable(R.drawable.ic_reminder).mutate();
-            textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            titlePaint.setTypeface(textPaint.getTypeface());
-            titlePaint.setTextSize(style.dp(13));
-            Paint.FontMetricsInt metrics = titlePaint.getFontMetricsInt();
-            titleLineHeight = metrics.descent - metrics.ascent;
+            stroke.setStyle(Paint.Style.STROKE);
+            text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            subText.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+            badgeText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            badgeText.setTextSize(style.dp(10));
         }
 
         void resetScroll() {
-            scrollX = 0;
             scrollY = 0;
         }
 
-        @Override
-        protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
-            super.onSizeChanged(width, height, oldWidth, oldHeight);
-            ensureVisible();
+        void ensureVisible() {
+            int bodyHeight = Math.max(1, getHeight() - rulerHeight);
+            int step = rowHeight + rowGap;
+            int top = selectedChannelIndex * step;
+            int bottom = top + rowHeight;
+            int total = Math.max(0, channels.size() * step - rowGap);
+            int maxScroll = Math.max(0, total - bodyHeight);
+            if (top < scrollY) scrollY = top;
+            else if (bottom > scrollY + bodyHeight) scrollY = bottom - bodyHeight;
+            scrollY = Math.max(0, Math.min(scrollY, maxScroll));
         }
 
-        void ensureVisible() {
-            if (channels.isEmpty()) return;
-            // 确保横向可见
-            int targetX = selectedChannelIndex * columnWidth;
-            int viewWidth = getWidth() - rulerWidth;
-            if (viewWidth > 0) {
-                if (targetX < scrollX || columnWidth >= viewWidth) {
-                    scrollX = targetX;
-                } else if (targetX + columnWidth > scrollX + viewWidth) {
-                    scrollX = targetX + columnWidth - viewWidth;
-                }
-                scrollX = Math.min(scrollX, Math.max(0, channels.size() * columnWidth - viewWidth));
-            }
-
-            // 确保纵向可见
-            float relativeTime = (float) (cursor - windowStart) / HOUR;
-            int targetY = Math.round(relativeTime * hourHeight);
-            int viewHeight = getHeight() - headerHeight;
-            if (viewHeight > 0) {
-                if (targetY < scrollY) {
-                    scrollY = Math.max(0, targetY - style.dp(20));
-                } else if (targetY + style.dp(60) > scrollY + viewHeight) {
-                    scrollY = targetY + style.dp(60) - viewHeight;
-                }
-            }
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            ensureVisible();
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            int w = getWidth();
-            int h = getHeight();
-            if (channels.isEmpty() || w <= 0 || h <= 0) return;
+            if (channels.isEmpty() || getWidth() <= channelColWidth) return;
 
-            int saveCount = canvas.save();
+            int timelineLeft = channelColWidth + style.dp(12);
+            int timelineWidth = getWidth() - timelineLeft;
+            if (timelineWidth <= 0) return;
 
-            // 1. 绘制主体内容区域（受滚动影响）
-            canvas.save();
-            canvas.clipRect(rulerWidth, headerHeight, w, h);
-            canvas.translate(rulerWidth - scrollX, headerHeight - scrollY);
+            // 1. 顶部横向时间刻度栏（取消贯穿竖线，改为高亮当前时间所在刻度胶囊）
+            subText.setColor(0x88ffffff);
+            subText.setTextSize(style.dp(11.5f));
+            canvas.drawText(activity.getString(R.string.guide_ruler_time), style.dp(8), rulerHeight - style.dp(12), subText);
 
-            // 绘制横向网格分割线（整点分割线）
-            int hoursCount = (int) (WINDOW / HOUR) + 4;
-            paint.setColor(0xff222530);
-            paint.setStrokeWidth(style.dp(1));
-            for (int i = -2; i <= hoursCount; i++) {
-                float y = i * hourHeight;
-                canvas.drawLine(0, y, channels.size() * columnWidth, y, paint);
-            }
-
-            // 绘制各频道的节目卡片
-            for (int c = Math.max(0, (int) (scrollX / columnWidth));
-                 c < channels.size() && c * columnWidth <= scrollX + w - rulerWidth; c++) {
-                int colLeft = c * columnWidth;
-                int colRight = colLeft + columnWidth;
-                // 仅绘制视口内列
-                if (colRight < scrollX || colLeft > scrollX + (w - rulerWidth)) continue;
-
-                Channel channel = channels.get(c);
-                List<Slot> slots = GuideTimeline.slotsForWindow(schedules.apply(channel),
-                        windowStart - 2 * HOUR, windowStart + WINDOW + 2 * HOUR);
-
-                for (Slot slot : slots) {
-                    float topY = (float) (slot.start() - windowStart) / HOUR * hourHeight;
-                    float bottomY = (float) (slot.end() - windowStart) / HOUR * hourHeight;
-                    if (bottomY < scrollY || topY > scrollY + (h - headerHeight)) continue;
-
-                    boolean isFocused = (c == selectedChannelIndex && cursor >= slot.start() && cursor < slot.end());
-                    drawProgramCell(canvas, channel, slot, colLeft, colRight, topY, bottomY, isFocused);
-                }
-
-                // 列间垂直分割线
-                paint.setColor(0xff222530);
-                canvas.drawLine(colRight, -2 * hourHeight, colRight, (hoursCount + 2) * hourHeight, paint);
-            }
-            canvas.restore();
-
-            // 2. 绘制固定左侧时间标尺（只受纵向滚动影响，突出当前时间对应小时）
-            canvas.save();
-            canvas.clipRect(0, headerHeight, rulerWidth, h);
-            paint.setColor(0xff14161d);
-            canvas.drawRect(0, headerHeight, rulerWidth, h, paint);
-
-            canvas.translate(0, headerHeight - scrollY);
-            for (int i = -2; i <= hoursCount; i++) {
-                long t = windowStart + i * HOUR;
-                float y = i * hourHeight;
-                boolean isCurrentHour = (now >= t && now < t + HOUR);
-
-                if (isCurrentHour) {
-                    // 突出高亮当前时间所在小时：高光药丸底色 + 深黑加粗文字
-                    float badgeMargin = style.dp(4);
-                    rect.set(badgeMargin, y + style.dp(4), rulerWidth - badgeMargin, y + style.dp(30));
-                    paint.setColor(0xffffffff);
-                    canvas.drawRoundRect(rect, style.dp(13), style.dp(13), paint);
-
-                    textPaint.setColor(0xff121316);
-                    textPaint.setTextSize(style.dp(12));
-                    textPaint.setTypeface(Typeface.create("sans-serif-bold", Typeface.BOLD));
-                    textPaint.setTextAlign(Paint.Align.CENTER);
-                    canvas.drawText(hourFormat.format(new Date(t)), rulerWidth / 2f, y + style.dp(22), textPaint);
-                    textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            long windowEnd = windowStart + VISIBLE_SPAN;
+            for (long tick = windowStart; tick < windowEnd; tick += HALF_HOUR) {
+                float x = timelineLeft + (tick - windowStart) * (float) timelineWidth / VISIBLE_SPAN;
+                boolean isCurrentSlot = now >= tick && now < tick + HALF_HOUR;
+                String tickLabel = halfHourFormat.format(new Date(tick));
+                if (isCurrentSlot) {
+                    String activeLabel = "● " + tickLabel + " · " + clockFormat.format(new Date(now));
+                    badgeText.setTextSize(style.dp(11.5f));
+                    float pillW = badgeText.measureText(activeLabel) + style.dp(18);
+                    float pillH = style.dp(24);
+                    float pillTop = rulerHeight - pillH - style.dp(6);
+                    rect.set(x, pillTop, x + pillW, pillTop + pillH);
+                    fill.setColor(0x3338bdf8);
+                    canvas.drawRoundRect(rect, style.dp(99), style.dp(99), fill);
+                    stroke.setStrokeWidth(style.dp(1));
+                    stroke.setColor(TvStyle.ACCENT);
+                    canvas.drawRoundRect(rect, style.dp(99), style.dp(99), stroke);
+                    badgeText.setColor(0xff7dd3fc);
+                    canvas.drawText(activeLabel, x + style.dp(9), pillTop + style.dp(16), badgeText);
                 } else {
-                    // 普通时间刻度文本
-                    textPaint.setColor(TvStyle.MUTED);
-                    textPaint.setTextSize(style.dp(12));
-                    textPaint.setTextAlign(Paint.Align.CENTER);
-                    canvas.drawText(hourFormat.format(new Date(t)), rulerWidth / 2f, y + style.dp(20), textPaint);
+                    subText.setColor(0x99d0d8ea);
+                    canvas.drawText(tickLabel, x + style.dp(4), rulerHeight - style.dp(12), subText);
                 }
-
-                // 刻度线
-                paint.setColor(0xff2a2d3a);
-                paint.setStrokeWidth(style.dp(1));
-                canvas.drawLine(0, y, rulerWidth, y, paint);
             }
-            canvas.restore();
 
-            // 3. 绘制固定上方频道列表头（只受横向滚动影响）
+            // 2. 裁剪滚动区域并绘制每一行频道 + 横向节目时间块
             canvas.save();
-            canvas.clipRect(rulerWidth, 0, w, headerHeight);
-            paint.setColor(0xff181a22);
-            canvas.drawRect(rulerWidth, 0, w, headerHeight, paint);
+            canvas.clipRect(0, rulerHeight, getWidth(), getHeight());
 
-            canvas.translate(rulerWidth - scrollX, 0);
-            for (int c = Math.max(0, (int) (scrollX / columnWidth));
-                 c < channels.size() && c * columnWidth <= scrollX + w - rulerWidth; c++) {
-                int colLeft = c * columnWidth;
-                int colRight = colLeft + columnWidth;
-                if (colRight < scrollX || colLeft > scrollX + (w - rulerWidth)) continue;
+            int step = rowHeight + rowGap;
+            int firstRow = Math.max(0, scrollY / step);
+            int lastRow = Math.min(channels.size() - 1, (scrollY + getHeight() - rulerHeight) / step + 1);
+            boolean matrixFocused = !dayBar.containsFocus();
 
-                boolean colSelected = (c == selectedChannelIndex);
-                drawChannelHeader(canvas, channels.get(c), colLeft, colRight, colSelected);
+            for (int r = firstRow; r <= lastRow; r++) {
+                float top = rulerHeight + r * step - scrollY;
+                float bottom = top + rowHeight;
+                Channel ch = channels.get(r);
+                boolean isRowActive = (r == selectedChannelIndex) && matrixFocused;
+                boolean isPlaying = (ch.id() == playingId);
+
+                // 左侧频道胶囊（不透明深色卡片层次更清晰）
+                rect.set(0, top, channelColWidth, bottom);
+                fill.setColor(isRowActive ? 0xff242e47 : 0xff161c2b);
+                canvas.drawRoundRect(rect, radius, radius, fill);
+                stroke.setStrokeWidth(style.dp(1));
+                stroke.setColor(isRowActive ? 0x88ffffff : 0x22ffffff);
+                canvas.drawRoundRect(rect, radius, radius, stroke);
+
+                String numStr = ch.number().isEmpty() ? String.valueOf(ch.id()) : ch.number();
+                text.setColor(isRowActive ? TvStyle.TEXT : 0x99d0d8ea);
+                text.setTextSize(style.dp(12));
+                canvas.drawText(numStr, style.dp(12), top + style.dp(24), text);
+
+                text.setColor(TvStyle.TEXT);
+                text.setTextSize(style.dp(13.5f));
+                CharSequence chName = TextUtils.ellipsize(ch.name(), text, channelColWidth - style.dp(50), TextUtils.TruncateAt.END);
+                canvas.drawText(chName, 0, chName.length(), style.dp(44), top + style.dp(24), text);
+
+                subText.setTextSize(style.dp(10.5f));
+                subText.setColor(isPlaying ? TvStyle.LIVE_TEXT : 0x88c4cde0);
+                String chMeta = isPlaying ? "● " + activity.getString(R.string.badge_playing)
+                        : (ch.iptv() ? (ch.group().isEmpty() ? "IPTV" : ch.group()) : "DTMB");
+                CharSequence metaClip = TextUtils.ellipsize(chMeta, subText, channelColWidth - style.dp(50), TextUtils.TruncateAt.END);
+                canvas.drawText(metaClip, 0, metaClip.length(), style.dp(44), top + style.dp(43), subText);
+
+                // 右侧横向节目卡片
+                drawRowPrograms(canvas, ch, r, top, bottom, timelineLeft, timelineWidth, windowStart, windowEnd, isRowActive);
             }
+
             canvas.restore();
-
-            // 4. 左上角交叉空白块
-            paint.setColor(0xff14161d);
-            canvas.drawRect(0, 0, rulerWidth, headerHeight, paint);
-            textPaint.setColor(TvStyle.MUTED);
-            textPaint.setTextSize(style.dp(12));
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            canvas.drawText(rulerTimeText, rulerWidth / 2f, headerHeight / 2f + style.dp(4), textPaint);
-
-            // 边框分割线
-            paint.setColor(0xff282b36);
-            paint.setStrokeWidth(style.dp(1));
-            canvas.drawLine(0, headerHeight, w, headerHeight, paint);
-            canvas.drawLine(rulerWidth, 0, rulerWidth, h, paint);
-
-            canvas.restoreToCount(saveCount);
         }
 
-        private void drawChannelHeader(Canvas canvas, Channel channel, float left, float right, boolean selected) {
-            float pad = style.dp(4);
-            rect.set(left + pad, pad, right - pad, headerHeight - pad);
+        private void drawRowPrograms(Canvas canvas, Channel channel, int rowIndex,
+                                     float top, float bottom, int timelineLeft, int timelineWidth,
+                                     long winStart, long winEnd, boolean isRowActive) {
+            List<Program> schedule = schedules.apply(channel);
+            Slot focusedSlot = isRowActive ? slotAt(rowIndex, cursor) : null;
+            List<Slot> slots = buildVisibleSlots(schedule, winStart, winEnd);
 
-            // 背景
-            paint.setColor(selected ? 0xff282b36 : 0xff1e2029);
-            canvas.drawRoundRect(rect, style.dp(6), style.dp(6), paint);
-
-            // 频道号小徽标
-            textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setColor(selected ? TvStyle.FOCUS : TvStyle.MUTED);
-            textPaint.setTextSize(style.dp(11));
-            String num = channel.number().isEmpty() ? String.valueOf(channel.id()) : channel.number();
-            canvas.drawText(num, left + style.dp(10), headerHeight / 2f + style.dp(4), textPaint);
-
-            // 频道名称
-            textPaint.setColor(selected ? TvStyle.FOCUS : TvStyle.TEXT);
-            textPaint.setTextSize(style.dp(13));
-            float textLeft = left + style.dp(36);
-            float maxTextWidth = right - textLeft - style.dp(8);
-            if (maxTextWidth > 0) {
-                String clipped = TextUtils.ellipsize(channel.name(), textPaint, maxTextWidth,
-                        TextUtils.TruncateAt.END).toString();
-                canvas.drawText(clipped, textLeft, headerHeight / 2f + style.dp(4), textPaint);
+            // 先画未聚焦卡片，最后画聚焦卡片确保其高光外扩不被遮挡
+            Slot deferredFocus = null;
+            for (Slot s : slots) {
+                boolean isFocused = focusedSlot != null && s.start() == focusedSlot.start() && s.end() == focusedSlot.end();
+                if (isFocused) { deferredFocus = s; continue; }
+                drawProgramCell(canvas, channel, s, top, bottom, timelineLeft, timelineWidth, winStart, false);
+            }
+            if (deferredFocus != null) {
+                drawProgramCell(canvas, channel, deferredFocus, top, bottom, timelineLeft, timelineWidth, winStart, true);
             }
         }
 
-        private void drawProgramCell(Canvas canvas, Channel channel, Slot slot, float left, float right,
-                                     float top, float bottom, boolean isFocused) {
-            float margin = style.dp(1.5f);
-            rect.set(left + margin, top + margin, right - margin, bottom - margin);
+        private List<Slot> buildVisibleSlots(List<Program> schedule, long winStart, long winEnd) {
+            List<Slot> out = new ArrayList<>();
+            long t = winStart;
+            int guard = 0;
+            while (t < winEnd && guard++ < 48) {
+                Slot s = GuideTimeline.slotAt(schedule, t, earliest, latest);
+                long next = Math.max(t + TICK, s.end());
+                out.add(s);
+                t = next;
+            }
+            return out;
+        }
 
-            if (rect.height() < style.dp(6)) return;
+        private void drawProgramCell(Canvas canvas, Channel channel, Slot slot,
+                                     float top, float bottom, int timelineLeft, int timelineWidth,
+                                     long winStart, boolean focused) {
+            long visStart = Math.max(slot.start(), winStart);
+            long visEnd = Math.min(slot.end(), winStart + VISIBLE_SPAN);
+            if (visEnd <= visStart) return;
 
-            // 背景绘制
-            if (isFocused) {
-                // 聚焦态：高亮白底或纯白外边框高亮
-                paint.setColor(0xffffffff);
-                canvas.drawRoundRect(rect, style.dp(6), style.dp(6), paint);
+            float left = timelineLeft + (visStart - winStart) * (float) timelineWidth / VISIBLE_SPAN;
+            float right = timelineLeft + (visEnd - winStart) * (float) timelineWidth / VISIBLE_SPAN - cellGap;
+            if (right - left < style.dp(12)) right = left + style.dp(12);
+
+            Program p = slot.program();
+            boolean isLive = p != null && now >= p.start() && now < p.end();
+            boolean hasReminder = p != null && p.start() > now && reminders.contains(channel, p);
+
+            float expand = focused ? style.dp(2) : 0;
+            rect.set(left - expand, top - expand, right + expand, bottom + expand);
+
+            if (focused) {
+                fill.setColor(0xffffffff);
+                canvas.drawRoundRect(rect, radius, radius, fill);
+                stroke.setStrokeWidth(style.dp(2));
+                stroke.setColor(0x88ffffff);
+                canvas.drawRoundRect(rect, radius, radius, stroke);
+            } else if (isLive) {
+                fill.setColor(0xff122d2b);
+                canvas.drawRoundRect(rect, radius, radius, fill);
+                stroke.setStrokeWidth(style.dp(1.2f));
+                stroke.setColor(0x8834d399);
+                canvas.drawRoundRect(rect, radius, radius, stroke);
             } else {
-                paint.setColor(slot.program() == null ? 0xff16171e : 0xff1f212a);
-                canvas.drawRoundRect(rect, style.dp(4), style.dp(4), paint);
+                fill.setColor(p == null ? 0xff111622 : 0xff192032);
+                canvas.drawRoundRect(rect, radius, radius, fill);
+                stroke.setStrokeWidth(style.dp(1));
+                stroke.setColor(p == null ? 0x14ffffff : 0x26ffffff);
+                canvas.drawRoundRect(rect, radius, radius, stroke);
             }
 
-            float contentLeft = rect.left + style.dp(6);
-            float visibleTop = Math.max(rect.top, scrollY);
-            float visibleBottom = Math.min(rect.bottom, scrollY + getHeight() - headerHeight);
-            float visibleHeight = visibleBottom - visibleTop;
-            if (visibleHeight < 1) return;
-            int verticalPadding = visibleHeight < style.dp(28) ? style.dp(2) : style.dp(4);
-            float contentTop = visibleTop + verticalPadding;
-            float contentBottom = visibleBottom - verticalPadding;
-            int titleWidth = (int) (rect.right - style.dp(6) - contentLeft);
-            if (slot.program() != null && slot.program().start() > now
-                    && reminders.contains(channel, slot.program())) {
-                int size = Math.min(style.dp(15), (int) visibleHeight);
-                int x = (int) contentLeft;
-                int y = (int) Math.min(contentTop, visibleBottom - size);
-                bell.setTint(isFocused ? 0xff995500 : TvStyle.GOLD_GUIDE);
-                bell.setBounds(x, y, x + size, y + size);
-                bell.draw(canvas);
-                contentLeft += size + style.dp(4);
-                titleWidth -= size + style.dp(4);
-            }
-            boolean showLiveBadge = visibleHeight >= style.dp(46) && now >= slot.start() && now < slot.end();
-            int badgeSpace = showLiveBadge ? style.dp(20) : 0;
-            int maxLines = (int) ((contentBottom - contentTop - badgeSpace) / titleLineHeight);
-            if (titleWidth <= 0 || maxLines < 1) return;
+            float availW = rect.width() - style.dp(20);
+            if (availW < style.dp(16)) return;
 
-            String title = slot.program() == null ? noProgramText : slot.program().title();
-            StaticLayout layout = programTitleLayout(title, titleWidth, maxLines);
-            layout.getPaint().setColor(isFocused ? TvStyle.FOCUS_TEXT : TvStyle.TEXT);
+            String titleStr = p == null ? noProgramText : p.title();
+            text.setTextSize(style.dp(13));
+            text.setColor(focused ? TvStyle.FOCUS_TEXT : (p == null ? 0x66ffffff : TvStyle.TEXT));
+            CharSequence titleClip = TextUtils.ellipsize(titleStr, text, availW - (hasReminder ? style.dp(14) : 0), TextUtils.TruncateAt.END);
+            canvas.drawText(titleClip, 0, titleClip.length(), rect.left + style.dp(10), rect.top + style.dp(23), text);
 
-            int saved = canvas.save();
-            canvas.clipRect(contentLeft, contentTop, contentLeft + titleWidth, contentBottom);
-            canvas.translate(contentLeft, contentTop);
-            layout.draw(canvas);
-            if (showLiveBadge) {
-                drawLivePill(canvas, 0, layout.getHeight() + style.dp(4), isFocused);
-            }
-            canvas.restoreToCount(saved);
-        }
-
-        private void drawLivePill(Canvas canvas, float x, float y, boolean onLight) {
-            textPaint.setTextAlign(Paint.Align.LEFT);
-            textPaint.setTextSize(style.dp(9.5f));
-            float textW = textPaint.measureText(cellLiveTagText);
-            float padH = style.dp(5.5f);
-            float iconW = style.dp(7.5f);
-            float iconGap = style.dp(3.5f);
-            float pillH = style.dp(15.5f);
-            float pillW = padH * 2f + iconW + iconGap + textW;
-            float radius = pillH / 2f;
-
-            // 胶囊底色
-            rect.set(x, y, x + pillW, y + pillH);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(onLight ? TvStyle.LIVE_BG_ON_LIGHT : TvStyle.LIVE_BG);
-            canvas.drawRoundRect(rect, radius, radius, paint);
-
-            // 柔和细描边
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(style.dp(0.8f));
-            paint.setColor(onLight ? TvStyle.LIVE_BORDER_ON_LIGHT : TvStyle.LIVE_BORDER);
-            canvas.drawRoundRect(rect, radius, radius, paint);
-            paint.setStyle(Paint.Style.FILL);
-
-            // 左侧三根错落声波竖条图标
-            int fg = onLight ? TvStyle.LIVE_TEXT_ON_LIGHT : TvStyle.LIVE_TEXT;
-            paint.setColor(fg);
-            float barW = style.dp(1.6f);
-            float barGap = style.dp(1.3f);
-            float barBottom = y + pillH - style.dp(3.8f);
-            float barLeft = x + padH;
-            float[] barHeights = {style.dp(4.8f), style.dp(7.8f), style.dp(3.6f)};
-            for (int i = 0; i < 3; i++) {
-                float bx = barLeft + i * (barW + barGap);
-                rect.set(bx, barBottom - barHeights[i], bx + barW, barBottom);
-                canvas.drawRoundRect(rect, barW / 2f, barW / 2f, paint);
+            if (hasReminder) {
+                fill.setColor(TvStyle.GOLD_GUIDE);
+                canvas.drawCircle(rect.right - style.dp(12), rect.top + style.dp(16), style.dp(4), fill);
             }
 
-            // 右侧状态文本
-            textPaint.setColor(fg);
-            Paint.FontMetrics fm = textPaint.getFontMetrics();
-            float baseline = y + pillH / 2f - (fm.ascent + fm.descent) / 2f;
-            canvas.drawText(cellLiveTagText, barLeft + iconW + iconGap, baseline, textPaint);
-        }
+            String spanStr = timeFormat.format(new Date(slot.start())) + " – " + timeFormat.format(new Date(slot.end()));
+            subText.setTextSize(style.dp(10.5f));
+            subText.setColor(focused ? 0xff475569 : 0x80ffffff);
+            CharSequence spanClip = TextUtils.ellipsize(spanStr, subText, availW - (isLive ? style.dp(34) : 0), TextUtils.TruncateAt.END);
+            canvas.drawText(spanClip, 0, spanClip.length(), rect.left + style.dp(10), rect.bottom - style.dp(11), subText);
 
-        private StaticLayout programTitleLayout(String title, int width, int maxLines) {
-            ProgramTitle key = new ProgramTitle(title, width, maxLines);
-            StaticLayout layout = programTitles.get(key);
-            if (layout != null) return layout;
-
-            layout = StaticLayout.Builder.obtain(title, 0, title.length(), titlePaint, width)
-                    .setIncludePad(false)
-                    .setEllipsize(TextUtils.TruncateAt.END)
-                    .setMaxLines(maxLines)
-                    .build();
-            programTitles.put(key, layout);
-            return layout;
+            if (isLive && availW > style.dp(60)) {
+                badgeText.setColor(focused ? TvStyle.LIVE_TEXT_ON_LIGHT : TvStyle.LIVE_TEXT);
+                float lw = badgeText.measureText("LIVE");
+                canvas.drawText("LIVE", rect.right - style.dp(10) - lw, rect.bottom - style.dp(11), badgeText);
+            }
         }
     }
 }

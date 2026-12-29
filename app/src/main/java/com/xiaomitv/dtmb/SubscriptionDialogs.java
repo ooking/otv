@@ -1,7 +1,6 @@
 package com.xiaomitv.dtmb;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.SharedPreferences;
 
 import java.util.ArrayList;
@@ -9,20 +8,22 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * 电视端仅保留播放期间的轻量切换弹窗（切换当前频道线路与备用播放源）。
- * 订阅增删改查、Clash 代理配置与频道管理统一收敛到手机网页端。
+ * 电视端仅保留播放期间的轻量切换面板（切换当前频道线路与备用播放源），
+ * 复用 tvOS 悬浮毛玻璃 ChoiceSheet 组件。
  */
 final class SubscriptionDialogs {
     private final Activity context;
     private final SharedPreferences prefs;
     private final IptvCatalog catalog;
     private final Runnable changed;
+    private final TvStyle style;
 
     SubscriptionDialogs(Activity context, SharedPreferences prefs, IptvCatalog catalog, Runnable changed) {
         this.context = context;
         this.prefs = prefs;
         this.catalog = catalog;
         this.changed = changed;
+        this.style = new TvStyle(context);
     }
 
     private String str(int id, Object... args) {
@@ -39,48 +40,41 @@ final class SubscriptionDialogs {
     }
 
     void route(String key) {
-        List<String> rows = new ArrayList<>();
-        List<Runnable> actions = new ArrayList<>();
+        String current = prefs.getString(key, null);
+        List<TvComponents.ChoiceSheet.Option> options = new ArrayList<>();
         Consumer<String> save = value -> {
             prefs.edit().putString(key, value).apply();
             changed.run();
         };
         if (!"route_default".equals(key)) {
-            rows.add(str(R.string.ip_inherit));
-            actions.add(() -> save.accept(null));
+            options.add(new TvComponents.ChoiceSheet.Option(str(R.string.ip_inherit), current == null, () -> save.accept(null)));
         }
         for (String value : new String[]{IptvNetwork.AUTO, IptvNetwork.DIRECT, IptvNetwork.PROXY}) {
-            rows.add(label(value));
-            actions.add(() -> save.accept(value));
+            options.add(new TvComponents.ChoiceSheet.Option(label(value), value.equals(current), () -> save.accept(value)));
         }
         IptvStore.Feed profile = catalog.network.activeProfile();
         if (profile != null) {
             for (String route : catalog.network.history.order(profile, 0)) {
                 int timing = catalog.network.history.timing(route);
-                rows.add(IptvNetwork.label(route)
-                        + (timing == 0 ? "" : " · " + str(R.string.ip_first_frame, timing)));
-                actions.add(() -> save.accept(route));
+                String sub = timing == 0 ? "" : str(R.string.ip_first_frame, timing);
+                options.add(new TvComponents.ChoiceSheet.Option(
+                        IptvNetwork.label(route), sub, route.equals(current), () -> save.accept(route)));
             }
         }
-        new AlertDialog.Builder(context)
-                .setTitle(R.string.ip_route)
-                .setItems(rows.toArray(new String[0]), (d, i) -> actions.get(i).run())
-                .setNegativeButton(R.string.action_back, null)
-                .show();
+        TvComponents.ChoiceSheet.show(context, style, str(R.string.ip_route), "", options);
     }
 
     void sources(TvListings.Channel channel, int current) {
-        String[] labels = new String[channel.streams().size()];
-        for (int i = 0; i < labels.length; i++) {
-            labels[i] = (i + 1) + " · " + okhttp3.HttpUrl.get(channel.streams().get(i)).host();
+        List<TvComponents.ChoiceSheet.Option> options = new ArrayList<>();
+        for (int i = 0; i < channel.streams().size(); i++) {
+            int idx = i;
+            String host = okhttp3.HttpUrl.get(channel.streams().get(i)).host();
+            options.add(new TvComponents.ChoiceSheet.Option(
+                    str(R.string.ip_stream) + " " + (i + 1), host, i == current, () -> {
+                prefs.edit().putInt("source_" + channel.id(), idx).apply();
+                changed.run();
+            }));
         }
-        new AlertDialog.Builder(context)
-                .setTitle(R.string.ip_stream)
-                .setSingleChoiceItems(labels, current, (d, i) -> {
-                    prefs.edit().putInt("source_" + channel.id(), i).apply();
-                    d.dismiss();
-                    changed.run();
-                })
-                .show();
+        TvComponents.ChoiceSheet.show(context, style, str(R.string.ip_stream), channel.name(), options);
     }
 }

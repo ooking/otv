@@ -36,6 +36,7 @@ final class ChannelBrowser {
     private final List<String> recent;
     private boolean hasIptv;
     private List<String> recentOrder;
+    private List<Channel> lastChannels = java.util.Collections.emptyList();
 
     ChannelBrowser(Activity context, SharedPreferences prefs, IptvCatalog catalog, Runnable refresh, Runnable manageGroups) {
         this.manageGroups = manageGroups;
@@ -67,6 +68,36 @@ final class ChannelBrowser {
 
     void reset() { select("all"); }
     boolean favorites() { return group.equals("favorites"); }
+    String activeKey() {
+        if ("all".equals(group) || "favorites".equals(group) || "recent".equals(group) || "dtmb".equals(group)) {
+            return group;
+        }
+        return "more:groups";
+    }
+
+    /**
+     * 底部选台栏仅保留精简高频胶囊（最多 5 枚），杜绝几十个分组溢出且确保 2~3 步即可到达右侧菜单。
+     * 所有细分组收拢在末尾的「更多分组 ▾」中，点击弹出 tvOS 悬浮分组面板。
+     */
+    List<TvComponents.PillBar.Item> groupItems(List<Channel> channels) {
+        lastChannels = channels;
+        List<TvComponents.PillBar.Item> result = new ArrayList<>();
+        result.add(new TvComponents.PillBar.Item("all", context.getString(R.string.sidebar_filter_all)));
+        result.add(new TvComponents.PillBar.Item("favorites", context.getString(R.string.guide_group_favorites)));
+        if (!hasIptv) return result;
+        if (!recent.isEmpty()) result.add(new TvComponents.PillBar.Item("recent", context.getString(R.string.ip_recent)));
+        if (channels.stream().anyMatch(c -> !c.iptv())) result.add(new TvComponents.PillBar.Item("dtmb", "DTMB"));
+        boolean inCustomGroup = !("all".equals(group) || "favorites".equals(group) || "recent".equals(group) || "dtmb".equals(group));
+        String moreLabel = (inCustomGroup ? label() : context.getString(R.string.ip_groups)) + " ▾";
+        result.add(new TvComponents.PillBar.Item("more:groups", moreLabel));
+        return result;
+    }
+
+    void selectGroup(String key) {
+        if ("edit".equals(key)) manageGroups.run();
+        else if ("more:groups".equals(key)) groups(lastChannels);
+        else if (key != null && !key.equals(group)) select(key);
+    }
 
     String label() {
         return switch (group) {
@@ -112,26 +143,32 @@ final class ChannelBrowser {
     }
 
     void groups(List<Channel> channels) {
+        lastChannels = channels;
         if (!hasIptv) { select(favorites() ? "all" : "favorites"); return; }
-        Map<String,String> groups = new LinkedHashMap<>();
-        groups.put("all", context.getString(R.string.sidebar_filter_all));
-        groups.put("favorites", context.getString(R.string.guide_group_favorites));
-        groups.put("recent",context.getString(R.string.ip_recent));
-        if (channels.stream().anyMatch(c -> !c.iptv())) groups.put("dtmb","DTMB");
-        groups.put("iptv","IPTV");
+        List<TvComponents.ChoiceSheet.Option> options = new ArrayList<>();
+        options.add(groupOption("all", context.getString(R.string.sidebar_filter_all)));
+        options.add(groupOption("favorites", context.getString(R.string.guide_group_favorites)));
+        options.add(groupOption("recent", context.getString(R.string.ip_recent)));
+        if (channels.stream().anyMatch(c -> !c.iptv())) options.add(groupOption("dtmb", "DTMB"));
+        options.add(groupOption("iptv", "IPTV"));
         for (String name : names(channels)) {
-            if (!prefs.getBoolean("hide_group_" + name,false)) groups.put("group:" + name, groupName(name));
+            if (!prefs.getBoolean("hide_group_" + name, false)) {
+                options.add(groupOption("group:" + name, groupName(name)));
+            }
         }
-        for (var f : catalog.feeds()) if (f.enabled() && !f.proxy()) groups.put("feed:" + f.id(),"IPTV · " + f.name());
-        groups.put("edit",context.getString(R.string.ip_manage_groups) + " · " + context.getString(R.string.phone_scan));
-        List<String> keys = new ArrayList<>(groups.keySet());
-        new AlertDialog.Builder(context).setTitle(R.string.ip_groups)
-                .setSingleChoiceItems(groups.values().toArray(new String[0]), keys.indexOf(group),
-                        (d,i) -> {
-                            d.dismiss();
-                            if ("edit".equals(keys.get(i))) manageGroups.run();
-                            else select(keys.get(i));
-                        }).show();
+        for (var f : catalog.feeds()) {
+            if (f.enabled() && !f.proxy()) options.add(groupOption("feed:" + f.id(), "IPTV · " + f.name()));
+        }
+        options.add(new TvComponents.ChoiceSheet.Option(
+                context.getString(R.string.ip_manage_groups),
+                context.getString(R.string.phone_manage_only),
+                false,
+                manageGroups));
+        TvComponents.ChoiceSheet.show(context, style, context.getString(R.string.ip_groups), "", options);
+    }
+
+    private TvComponents.ChoiceSheet.Option groupOption(String key, String title) {
+        return new TvComponents.ChoiceSheet.Option(title, key.equals(group), () -> select(key));
     }
 
     private String groupName(String original) {

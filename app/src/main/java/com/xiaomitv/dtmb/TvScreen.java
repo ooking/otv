@@ -24,19 +24,28 @@ import android.widget.TextView;
 import com.xiaomitv.dtmb.TvListings.Channel;
 import com.xiaomitv.dtmb.TvListings.Program;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.Collections;
+import java.util.Date;
 import java.util.Deque;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
 
+/**
+ * 电视端顶层画面管理器（tvOS 影院玻璃风）：
+ * 协调直播画面、无边界切台 HUD、底部选台 Shelf、全屏毛玻璃节目表与右侧悬浮控制中心。
+ */
 final class TvScreen {
     interface Actions {
         void select(Channel channel);
         void filter();
         void browse();
         String groupLabel();
+        List<TvComponents.PillBar.Item> groupItems();
+        String activeGroupKey();
+        void selectGroup(String key);
         void openGuide();
         void options();
         void openHelp();
@@ -75,7 +84,9 @@ final class TvScreen {
     private final FrameLayout root;
     private final ChannelSidebar sidebar;
     private final GuideGrid guide;
+    private final FrameLayout optionsBackdrop;
     private final LinearLayout options;
+    private final LinearLayout quickTilesGrid;
     private final ListView optionsList;
     private final OptionsAdapter optionRows = new OptionsAdapter();
     private final View transition;
@@ -83,16 +94,35 @@ final class TvScreen {
     private final TextView status;
     private final TextView digitOverlay;
     private final Deque<Layer> history = new ArrayDeque<>();
-    private List<Option> optionItems = Collections.emptyList();
+    private List<Option> allOptionItems = Collections.emptyList();
+    private List<Option> listOptionItems = Collections.emptyList();
+    private boolean showingMoreOptions;
     private View sidebarFocus;
     private int optionSelection;
     private int parentSelection;
-    private final TextView optTitle, optSub;
+    private final TextView optTitle, optSub, optClock;
+    private final SimpleDateFormat clockFormat;
+    private final Handler handler;
+    private final Runnable hideTip = this::fadeOutTip;
+
+    private void fadeOutTip() {
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            status.setVisibility(View.GONE);
+            return;
+        }
+        status.animate().alpha(0f).setDuration(200)
+                .withEndAction(() -> {
+                    status.setVisibility(View.GONE);
+                    status.setAlpha(1f);
+                }).start();
+    }
 
     TvScreen(Activity activity, Handler handler, Actions actions, ChannelPreviews previews,
              SharedPreferences preferences, ProgramReminders reminders) {
         this.activity = activity;
+        this.handler = handler;
         style = new TvStyle(activity);
+        clockFormat = new SimpleDateFormat("HH:mm", AppLanguage.activeLocale(activity));
         root = new FrameLayout(activity);
         root.setBackgroundColor(Color.BLACK);
         root.setFocusableInTouchMode(true);
@@ -120,26 +150,27 @@ final class TvScreen {
         transition = new View(activity);
         transition.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         transition.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xff30343c, TvStyle.GRAPHITE}));
+                new int[]{0xff182032, TvStyle.BG_DARK}));
         transition.setVisibility(View.GONE);
         root.addView(transition, new FrameLayout.LayoutParams(-1, -1));
 
         clock = new PlaybackClock(activity, preferences, root, style);
         banner = new ProgramOverlay(activity, handler, style, reminders);
-        root.addView(banner, inset(new FrameLayout.LayoutParams(-1, -2, Gravity.TOP)));
-        status = style.text(17, TvStyle.TEXT, true);
-        status.setPadding(style.dp(16), style.dp(9), style.dp(16), style.dp(9));
-        status.setGravity(Gravity.CENTER);
-        status.setBackground(style.surface(TvStyle.PANEL, 14, TvStyle.EDGE));
+        // 顶部无边界渐变 HUD 直接贴顶全宽铺展
+        root.addView(banner, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+
+        status = TvComponents.glassChip(activity, style, "");
+        status.setTextSize(15);
+        status.setPadding(style.dp(18), style.dp(10), style.dp(18), style.dp(10));
         root.addView(status, inset(new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL)));
         status.setVisibility(View.GONE);
 
-        // 数字键直选频道时的输入浮显徽章
+        // 数字键直选频道时的 tvOS 毛玻璃浮显徽章
         digitOverlay = style.text(32, TvStyle.TEXT, true);
         digitOverlay.setFontFeatureSettings("tnum");
-        digitOverlay.setPadding(style.dp(22), style.dp(10), style.dp(22), style.dp(10));
+        digitOverlay.setPadding(style.dp(24), style.dp(10), style.dp(24), style.dp(10));
         digitOverlay.setGravity(Gravity.CENTER);
-        digitOverlay.setBackground(style.surface(TvStyle.PANEL, 16, 0x44ffffff));
+        digitOverlay.setBackground(style.tvOsGlass(18));
         FrameLayout.LayoutParams digitLp = inset(new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
         digitLp.topMargin += style.dp(44);
         root.addView(digitOverlay, digitLp);
@@ -153,36 +184,91 @@ final class TvScreen {
         root.addView(guide, new FrameLayout.LayoutParams(-1, -1));
         guide.setVisibility(View.GONE);
 
+        // 右侧 tvOS 悬浮控制中心（高不透深曜石卡片，严格裁剪防止列表滚动穿模）
+        optionsBackdrop = new FrameLayout(activity);
+        optionsBackdrop.setBackgroundColor(0x55000000);
+
         options = new LinearLayout(activity);
         options.setOrientation(LinearLayout.VERTICAL);
-        options.setBackground(optionsDrawerSurface());
-        options.setPadding(style.dp(24), style.dp(22), style.dp(24), style.dp(20));
+        options.setBackground(style.tvOsGlass(24));
+        options.setClipChildren(true);
+        options.setClipToPadding(true);
+        options.setPadding(style.dp(20), style.dp(20), style.dp(20), style.dp(16));
 
-        optTitle = style.text(22, TvStyle.TEXT, true);
+        // 顶部标题行：左侧标题与副标题，右侧等宽时钟
+        LinearLayout optHeader = new LinearLayout(activity);
+        optHeader.setOrientation(LinearLayout.HORIZONTAL);
+        optHeader.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout optHeadLeft = new LinearLayout(activity);
+        optHeadLeft.setOrientation(LinearLayout.VERTICAL);
+        optTitle = style.text(20, TvStyle.TEXT, true);
         optTitle.setText(R.string.options_title);
-        style.setLeadingIcon(optTitle, R.drawable.ic_settings, 20);
-        options.addView(optTitle);
+        optHeadLeft.addView(optTitle);
 
-        optSub = style.text(13, TvStyle.MUTED, false);
+        optSub = style.text(12, TvStyle.MUTED, false);
         optSub.setText(R.string.options_subtitle);
-        optSub.setPadding(0, style.dp(4), 0, style.dp(12));
-        options.addView(optSub);
+        optSub.setPadding(0, style.dp(3), 0, 0);
+        optHeadLeft.addView(optSub);
+        optHeader.addView(optHeadLeft, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        optClock = style.text(15, 0xe6ffffff, true);
+        optClock.setFontFeatureSettings("tnum");
+        optHeader.addView(optClock);
+        options.addView(optHeader);
+
+        // 高频 2×2 快捷磁贴区（留足四周内边距，防止 1.03x 焦点缩放被左右裁切）
+        quickTilesGrid = new LinearLayout(activity);
+        quickTilesGrid.setOrientation(LinearLayout.VERTICAL);
+        quickTilesGrid.setClipChildren(false);
+        quickTilesGrid.setClipToPadding(false);
+        quickTilesGrid.setPadding(style.dp(6), style.dp(4), style.dp(6), style.dp(4));
+        LinearLayout.LayoutParams tilesLp = new LinearLayout.LayoutParams(-1, -2);
+        tilesLp.topMargin = style.dp(12);
+        tilesLp.bottomMargin = style.dp(8);
+        options.addView(quickTilesGrid, tilesLp);
 
         View optDivider = new View(activity);
         optDivider.setBackgroundColor(0x22ffffff);
         options.addView(optDivider, new LinearLayout.LayoutParams(-1, style.dp(1)));
 
         optionsList = style.list();
+        // 必须开启裁剪，避免滚动列表项溢出覆盖上方磁贴或底部提示
+        optionsList.setClipChildren(true);
+        optionsList.setClipToPadding(true);
+        optionsList.setVerticalFadingEdgeEnabled(true);
+        optionsList.setFadingEdgeLength(style.dp(14));
+        optionsList.setPadding(style.dp(6), style.dp(8), style.dp(6), style.dp(8));
         optionsList.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-        optionsList.setDividerHeight(style.dp(8));
+        optionsList.setDividerHeight(style.dp(7));
         optionsList.setAdapter(optionRows);
-        optionsList.setOnItemClickListener((parent, view, position, id) -> optionItems.get(position).action().run());
-        LinearLayout.LayoutParams optionsParams = new LinearLayout.LayoutParams(-1, 0, 1);
-        optionsParams.topMargin = style.dp(14);
-        options.addView(optionsList, optionsParams);
+        optionsList.setOnItemClickListener((parent, view, position, id) -> {
+            if (position >= 0 && position < listOptionItems.size()) {
+                listOptionItems.get(position).action().run();
+            }
+        });
+        optionsList.setOnKeyListener((v, keyCode, event) -> {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP && event.getAction() == KeyEvent.ACTION_DOWN
+                    && optionsList.getSelectedItemPosition() == 0 && quickTilesGrid.getVisibility() == View.VISIBLE) {
+                focusLastQuickTile();
+                return true;
+            }
+            return false;
+        });
+        options.addView(optionsList, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        root.addView(options, inset(new FrameLayout.LayoutParams(panelWidth(0.36f, 530), -1, Gravity.START)));
-        options.setVisibility(View.GONE);
+        View footDivider = new View(activity);
+        footDivider.setBackgroundColor(0x1affffff);
+        options.addView(footDivider, new LinearLayout.LayoutParams(-1, style.dp(1)));
+
+        TextView optFoot = style.text(11, 0x99d0d8ea, false);
+        optFoot.setGravity(Gravity.CENTER);
+        optFoot.setText(R.string.options_phone_footer);
+        optFoot.setPadding(0, style.dp(10), 0, 0);
+        options.addView(optFoot);
+
+        optionsBackdrop.addView(options, inset(new FrameLayout.LayoutParams(panelWidth(0.35f, 380), -1, Gravity.END)));
+        root.addView(optionsBackdrop, new FrameLayout.LayoutParams(-1, -1));
+        optionsBackdrop.setVisibility(View.GONE);
 
         activity.setContentView(root);
         root.requestFocus();
@@ -211,7 +297,7 @@ final class TvScreen {
             if (ValueAnimator.areAnimatorsEnabled()) {
                 sidebar.view.setTranslationY(style.dp(24));
                 sidebar.view.setAlpha(0f);
-                sidebar.view.animate().translationY(0f).alpha(1f).setDuration(180)
+                sidebar.view.animate().translationY(0f).alpha(1f).setDuration(200)
                         .withEndAction(() -> root.requestTransparentRegion(sidebar.view))
                         .start();
             }
@@ -239,34 +325,125 @@ final class TvScreen {
     }
 
     void showOptions(List<Option> items) {
+        showingMoreOptions = false;
         optionsHeading(false);
         boolean opened = push(Layer.OPTIONS);
         updateOptions(items);
         if (opened) {
             optionSelection = 0;
-            focusOptions();
+            focusOptions(true);
+            if (ValueAnimator.areAnimatorsEnabled()) {
+                options.animate().cancel();
+                options.setTranslationX(style.dp(32));
+                options.setAlpha(0f);
+                options.animate().translationX(0f).alpha(1f).setDuration(200).start();
+            }
         }
     }
 
     private void optionsHeading(boolean more) {
         optTitle.setText(more ? R.string.option_more : R.string.options_title);
         optSub.setVisibility(more ? View.GONE : View.VISIBLE);
+        optClock.setText(clockFormat.format(new Date()));
     }
 
     void replaceOptions(List<Option> items, boolean more) {
-        if (more) parentSelection = optionsList.getSelectedItemPosition();
+        showingMoreOptions = more;
+        if (more) parentSelection = Math.max(0, optionsList.getSelectedItemPosition());
         optionsHeading(more);
         updateOptions(items);
         optionSelection = more ? 0 : parentSelection;
-        focusOptions();
+        focusOptions(!more);
     }
 
     void updateOptions(List<Option> items) {
+        allOptionItems = items;
+        optClock.setText(clockFormat.format(new Date()));
+        boolean useTiles = !showingMoreOptions && items.size() >= 4;
+        if (useTiles) {
+            buildQuickTiles(items.subList(0, 4));
+            quickTilesGrid.setVisibility(View.VISIBLE);
+            listOptionItems = items.subList(4, items.size());
+        } else {
+            quickTilesGrid.removeAllViews();
+            quickTilesGrid.setVisibility(View.GONE);
+            listOptionItems = items;
+        }
         int selected = optionsList.getSelectedItemPosition();
-        optionItems = items;
         optionRows.notifyDataSetChanged();
-        if (optionsOpen() && selected >= 0 && selected >= items.size()) {
-            optionsList.setSelection(items.size() - 1);
+        if (optionsOpen() && selected >= 0 && selected >= listOptionItems.size() && !listOptionItems.isEmpty()) {
+            optionsList.setSelection(listOptionItems.size() - 1);
+        }
+    }
+
+    private void buildQuickTiles(List<Option> tiles) {
+        quickTilesGrid.removeAllViews();
+        for (int r = 0; r < 2; r++) {
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setClipChildren(false);
+            row.setClipToPadding(false);
+            for (int c = 0; c < 2; c++) {
+                int idx = r * 2 + c;
+                if (idx >= tiles.size()) break;
+                Option opt = tiles.get(idx);
+                LinearLayout tile = new LinearLayout(activity);
+                tile.setOrientation(LinearLayout.VERTICAL);
+                tile.setFocusable(true);
+                tile.setFocusableInTouchMode(true);
+                tile.setClickable(true);
+                tile.setMinimumHeight(style.dp(76));
+                tile.setPadding(style.dp(13), style.dp(11), style.dp(13), style.dp(11));
+                style.focusSurface(tile);
+
+                ImageView icon = new ImageView(activity);
+                icon.setImageResource(opt.iconRes());
+                icon.setImageTintList(style.focusText(TvStyle.TEXT));
+                icon.setDuplicateParentStateEnabled(true);
+                tile.addView(icon, new LinearLayout.LayoutParams(style.dp(18), style.dp(18)));
+
+                TextView label = style.text(13, TvStyle.TEXT, true);
+                label.setText(opt.label());
+                label.setTextColor(style.focusText(TvStyle.TEXT));
+                label.setDuplicateParentStateEnabled(true);
+                label.setPadding(0, style.dp(6), 0, 0);
+                style.trim(label, 1);
+                tile.addView(label);
+
+                TextView sub = style.text(11, TvStyle.MUTED, false);
+                sub.setText(opt.summary().isEmpty() ? " " : opt.summary());
+                sub.setTextColor(style.focusText(TvStyle.MUTED));
+                sub.setDuplicateParentStateEnabled(true);
+                sub.setPadding(0, style.dp(2), 0, 0);
+                style.trim(sub, 1);
+                tile.addView(sub);
+
+                tile.setOnClickListener(v -> opt.action().run());
+                final int rowIdx = r;
+                tile.setOnKeyListener((v, keyCode, event) -> {
+                    if (event.getAction() == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                            && rowIdx == 1 && !listOptionItems.isEmpty()) {
+                        optionsList.requestFocus();
+                        optionsList.setSelection(0);
+                        return true;
+                    }
+                    return false;
+                });
+
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+                if (c == 1) lp.leftMargin = style.dp(8);
+                row.addView(tile, lp);
+            }
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
+            if (r == 1) rowLp.topMargin = style.dp(8);
+            quickTilesGrid.addView(row, rowLp);
+        }
+    }
+
+    private void focusLastQuickTile() {
+        if (quickTilesGrid.getChildCount() > 0) {
+            ViewGroup lastRow = (ViewGroup) quickTilesGrid.getChildAt(quickTilesGrid.getChildCount() - 1);
+            if (lastRow.getChildCount() > 0) lastRow.getChildAt(0).requestFocus();
         }
     }
 
@@ -278,7 +455,9 @@ final class TvScreen {
     boolean back() {
         if (history.isEmpty()) {
             if (!hasProgramOverlay()) return false;
-            clearBanner();
+            handler.removeCallbacks(hideTip);
+        status.animate().cancel();
+        clearBanner();
             return true;
         }
         hide(history.pop());
@@ -340,8 +519,26 @@ final class TvScreen {
     }
 
     void status(String message) {
+        handler.removeCallbacks(hideTip);
+        status.animate().cancel();
+        status.setAlpha(1f);
         status.setText(message);
         status.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    /** 底部悬浮毛玻璃自动淡出提示胶囊（如“再按一次返回键退出”） */
+    void showTip(String message, long durationMs) {
+        handler.removeCallbacks(hideTip);
+        status.animate().cancel();
+        status.setText(message);
+        status.setVisibility(View.VISIBLE);
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            status.setAlpha(0f);
+            status.animate().alpha(1f).setDuration(160).start();
+        } else {
+            status.setAlpha(1f);
+        }
+        handler.postDelayed(hideTip, durationMs);
     }
 
     void setBroadcastVisible(boolean visible) {
@@ -362,15 +559,20 @@ final class TvScreen {
     }
 
     void finish() {
+        handler.removeCallbacks(hideTip);
+        status.animate().cancel();
         clearBanner();
         clearTransition();
         sidebar.stopClock();
         sidebar.view.animate().cancel();
+        options.animate().cancel();
     }
 
     private boolean push(Layer layer) {
         Layer previous = history.peek();
         if (layer == previous) return false;
+        handler.removeCallbacks(hideTip);
+        status.animate().cancel();
         clearBanner();
         if (previous == Layer.CHANNELS) {
             sidebarFocus = sidebar.view.findFocus();
@@ -401,7 +603,7 @@ final class TvScreen {
                 sidebar.restoreFocus(sidebarFocus);
             }
             case GUIDE -> guide.restoreFocus();
-            case OPTIONS -> focusOptions();
+            case OPTIONS -> focusOptions(false);
         }
     }
 
@@ -409,7 +611,7 @@ final class TvScreen {
         return switch (layer) {
             case CHANNELS -> sidebar.view;
             case GUIDE -> guide;
-            case OPTIONS -> options;
+            case OPTIONS -> optionsBackdrop;
         };
     }
 
@@ -420,18 +622,28 @@ final class TvScreen {
             view.animate().cancel();
             view.setAlpha(1f);
             view.setTranslationY(0f);
+        } else if (layer == Layer.OPTIONS) {
+            options.animate().cancel();
+            options.setAlpha(1f);
+            options.setTranslationX(0f);
         }
         view.setVisibility(View.GONE);
     }
 
-    private void focusOptions() {
-        optionsList.requestFocus();
-        optionsList.setSelection(Math.max(0, Math.min(optionSelection, optionItems.size() - 1)));
+    private void focusOptions(boolean preferTiles) {
+        if (preferTiles && quickTilesGrid.getVisibility() == View.VISIBLE && quickTilesGrid.getChildCount() > 0) {
+            ViewGroup firstRow = (ViewGroup) quickTilesGrid.getChildAt(0);
+            if (firstRow.getChildCount() > 0 && firstRow.getChildAt(0).requestFocus()) return;
+        }
+        if (!listOptionItems.isEmpty()) {
+            optionsList.requestFocus();
+            optionsList.setSelection(Math.max(0, Math.min(optionSelection, listOptionItems.size() - 1)));
+        }
     }
 
     private int panelWidth(float fraction, int maxWidthDp) {
         int width = activity.getResources().getConfiguration().screenWidthDp;
-        return style.dp(Math.min(maxWidthDp, Math.max(246, width * fraction)));
+        return style.dp(Math.min(maxWidthDp, Math.max(280, width * fraction)));
     }
 
     private FrameLayout.LayoutParams inset(FrameLayout.LayoutParams params) {
@@ -439,23 +651,15 @@ final class TvScreen {
         return params;
     }
 
-    private GradientDrawable optionsDrawerSurface() {
-        GradientDrawable drawable = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xf51c1e28, 0xf8111218});
-        drawable.setCornerRadius(style.dp(24));
-        drawable.setStroke(style.dp(1), 0x33ffffff);
-        return drawable;
-    }
-
     private final class OptionsAdapter extends BaseAdapter {
-        @Override public int getCount() { return optionItems.size(); }
-        @Override public Option getItem(int position) { return optionItems.get(position); }
+        @Override public int getCount() { return listOptionItems.size(); }
+        @Override public Option getItem(int position) { return listOptionItems.get(position); }
         @Override public long getItemId(int position) { return position; }
 
         @Override
         public View getView(int position, View recycled, ViewGroup parent) {
             OptionRow row = recycled instanceof OptionRow existing ? existing : new OptionRow();
-            row.bind(getItem(position));
+            row.bind(getItem(position), position);
             return row;
         }
     }
@@ -472,41 +676,36 @@ final class TvScreen {
             setLayoutParams(new AbsListView.LayoutParams(-1, -2));
 
             divider = new View(activity);
-            divider.setBackgroundColor(0x33ffffff);
+            divider.setBackgroundColor(0x22ffffff);
             LayoutParams dividerParams = new LayoutParams(-1, style.dp(1));
-            dividerParams.setMargins(style.dp(4), style.dp(4), style.dp(4), style.dp(12));
+            dividerParams.setMargins(style.dp(4), style.dp(4), style.dp(4), style.dp(10));
             addView(divider, dividerParams);
 
             LinearLayout tile = new LinearLayout(activity);
             tile.setOrientation(HORIZONTAL);
             tile.setGravity(Gravity.CENTER_VERTICAL);
-            tile.setMinimumHeight(style.dp(54));
-            tile.setPadding(style.dp(18), style.dp(7), style.dp(16), style.dp(7));
+            tile.setMinimumHeight(style.dp(46));
+            tile.setPadding(style.dp(14), style.dp(8), style.dp(14), style.dp(8));
             tile.setDuplicateParentStateEnabled(true);
-            style.focusSurface(tile);
+            style.listRowSurface(tile);
             addView(tile, new LayoutParams(-1, -2));
 
             icon = new ImageView(activity);
             icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             icon.setDuplicateParentStateEnabled(true);
             icon.setImageTintList(style.focusText(TvStyle.MUTED));
-            LayoutParams iconParams = new LayoutParams(style.dp(20), style.dp(20));
-            iconParams.setMarginEnd(style.dp(12));
+            LayoutParams iconParams = new LayoutParams(style.dp(18), style.dp(18));
+            iconParams.setMarginEnd(style.dp(11));
             tile.addView(icon, iconParams);
 
-            LinearLayout labels = new LinearLayout(activity);
-            labels.setOrientation(VERTICAL);
-            labels.setDuplicateParentStateEnabled(true);
-            tile.addView(labels, new LayoutParams(0, -2, 1f));
-
-            title = optionText(16, TvStyle.TEXT, true);
-            labels.addView(title);
+            title = optionText(14, TvStyle.TEXT, true);
+            tile.addView(title, new LayoutParams(0, -2, 1f));
 
             summary = optionText(12, TvStyle.MUTED, false);
-            summary.setPadding(0, style.dp(2), 0, 0);
-            labels.addView(summary);
+            summary.setPadding(style.dp(8), 0, style.dp(4), 0);
+            tile.addView(summary);
 
-            TextView arrow = optionText(18, TvStyle.MUTED, false);
+            TextView arrow = optionText(16, TvStyle.MUTED, false);
             arrow.setText("›");
             tile.addView(arrow);
         }
@@ -519,8 +718,9 @@ final class TvScreen {
             return text;
         }
 
-        void bind(Option option) {
-            divider.setVisibility(option.dividerBefore() ? VISIBLE : GONE);
+        void bind(Option option, int position) {
+            // 列表第一项上方已有固定分隔线，不再重复绘制第二根横线
+            divider.setVisibility(position > 0 && option.dividerBefore() ? VISIBLE : GONE);
             icon.setImageResource(option.iconRes());
             title.setText(option.label());
             summary.setText(option.summary());

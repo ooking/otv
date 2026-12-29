@@ -102,7 +102,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     private IptvPlayer internet;
     private SubscriptionDialogs subscriptions;
     private PhonePairing phone;
-    private AlertDialog exitDialog;
+    private long lastBackPressMs;
     private boolean moreOptions;
     private long channelRevision;
     private boolean startupApplied;
@@ -214,7 +214,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         active = false;
         usage.pause();
         if (phone != null) { phone.close(); phone = null; }
-        if (exitDialog != null) exitDialog.dismiss();
+        lastBackPressMs = 0L;
         catalog.pause();
         handler.removeCallbacks(idleProxy);
         handler.postDelayed(idleProxy, 65000);
@@ -389,15 +389,15 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         }
         if (screen.optionsOpen() && moreOptions) {
             moreOptions = false;
-            screen.replaceOptions(optionItems(),false);
-        } else if (!screen.back() && exitDialog == null) {
-            exitDialog = new AlertDialog.Builder(this)
-                    .setTitle(R.string.exit_question)
-                    .setNegativeButton(R.string.action_cancel,null)
-                    .setPositiveButton(R.string.exit_app,(d,i) -> finish())
-                    .setOnDismissListener(d -> exitDialog = null)
-                    .show();
-            exitDialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
+            screen.replaceOptions(optionItems(), false);
+        } else if (!screen.back()) {
+            long nowMs = android.os.SystemClock.elapsedRealtime();
+            if (nowMs - lastBackPressMs <= 3000L) {
+                finish();
+            } else {
+                lastBackPressMs = nowMs;
+                screen.showTip(getString(R.string.exit_press_again), 3000L);
+            }
         }
     }
 
@@ -542,16 +542,10 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     }
 
     private void phoneSettings() {
-        if (phone == null || !phone.connected()) { openPhone("home"); return; }
-        String url = phone.address();
-        String message = url != null
-                ? getString(R.string.phone_connected, url)
-                : getString(R.string.phone_connected_no_ip);
-        new AlertDialog.Builder(this).setTitle(R.string.phone_settings)
-                .setMessage(message)
-                .setPositiveButton(R.string.phone_scan_again,(d,i) -> openPhone("home"))
-                .setNeutralButton(R.string.phone_disconnect,(d,i) -> { if (phone != null) phone.disconnect(); })
-                .setNegativeButton(R.string.action_back,null).show();
+        if (phone == null) return;
+        moreOptions = false;
+        screen.hidePanels();
+        phone.showConnectedStatus();
     }
 
     private void applyPhoneChannels() {
@@ -717,6 +711,18 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         return browser == null ? getString(R.string.sidebar_filter_all) : browser.label();
     }
 
+    @Override public List<TvComponents.PillBar.Item> groupItems() {
+        return browser == null ? Collections.emptyList() : browser.groupItems(channels);
+    }
+
+    @Override public String activeGroupKey() {
+        return browser == null ? "all" : browser.activeKey();
+    }
+
+    @Override public void selectGroup(String key) {
+        if (browser != null) browser.selectGroup(key);
+    }
+
     long channelRevision() { return channelRevision; }
 
     private void favorite() {
@@ -803,10 +809,20 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
             items.add(new TvScreen.Option(getString(R.string.guide_choose_day), R.drawable.ic_guide,
                     screen::chooseGuideDay));
         }
+        boolean ip = current != null && current.iptv();
+        // 声道与字幕放在最前面，进入设置即可直接操作最高频的看台选项
+        if (current != null) {
+            items.add(new TvScreen.Option(getString(R.string.option_audio_tracks), R.drawable.ic_audio,
+                    ip ? "" : audioTrackSummary(), this::showAudioTracks));
+            items.add(new TvScreen.Option(getString(R.string.option_subtitles), R.drawable.ic_subtitles,
+                    ip ? "" : subtitleTrackSummary(), this::showSubtitleTracks));
+            String favorite = getString(favorites.contains(Long.toString(current.id()))
+                    ? R.string.option_favorite_remove : R.string.option_favorite_add);
+            items.add(new TvScreen.Option(favorite, R.drawable.ic_favorite, this::favorite));
+        }
         items.add(new TvScreen.Option(getString(R.string.phone_settings), R.drawable.ic_phone,
                 getString(phone != null && phone.connected() ? R.string.phone_active : R.string.phone_scan),
                 this::phoneSettings));
-        boolean ip = current != null && current.iptv();
         if (ip) {
             TvListings.Channel target = current;
             items.add(new TvScreen.Option(getString(R.string.ip_route), R.drawable.ic_settings,
@@ -824,15 +840,6 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
             if (previous != null && previous.id() != target.id())
                 items.add(new TvScreen.Option(getString(R.string.ip_previous), R.drawable.ic_channels,
                         previous.label(), () -> select(previous)));
-        }
-        if (current != null) {
-            items.add(new TvScreen.Option(getString(R.string.option_audio_tracks), R.drawable.ic_audio,
-                    ip ? "" : audioTrackSummary(), this::showAudioTracks));
-            items.add(new TvScreen.Option(getString(R.string.option_subtitles), R.drawable.ic_subtitles,
-                    ip ? "" : subtitleTrackSummary(), this::showSubtitleTracks));
-            String favorite = getString(favorites.contains(Long.toString(current.id()))
-                    ? R.string.option_favorite_remove : R.string.option_favorite_add);
-            items.add(new TvScreen.Option(favorite, R.drawable.ic_favorite, this::favorite));
         }
         if (!rawChannels.isEmpty()) {
             items.add(new TvScreen.Option(getString(R.string.option_channel_manager), R.drawable.ic_channels,
@@ -903,21 +910,14 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
 
     private void showLanguageSettings() {
         String currentTag = AppLanguage.savedTag(this);
-        String[] labels = new String[AppLanguage.OPTIONS.length];
-        int selected = 0;
-        for (int i = 0; i < AppLanguage.OPTIONS.length; i++) {
-            String tag = AppLanguage.OPTIONS[i];
-            labels[i] = AppLanguage.optionLabel(this, tag);
-            if (tag.equals(currentTag)) selected = i;
+        List<TvComponents.ChoiceSheet.Option> options = new ArrayList<>();
+        for (String tag : AppLanguage.OPTIONS) {
+            options.add(new TvComponents.ChoiceSheet.Option(
+                    AppLanguage.optionLabel(this, tag),
+                    tag.equals(currentTag),
+                    () -> AppLanguage.apply(this, tag)));
         }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.language_dialog_title)
-                .setSingleChoiceItems(labels, selected, (dialog, which) -> {
-                    dialog.dismiss();
-                    AppLanguage.apply(this, AppLanguage.OPTIONS[which]);
-                })
-                .setNegativeButton(R.string.action_cancel, null)
-                .show();
+        TvComponents.ChoiceSheet.show(this, screen.style, getString(R.string.language_dialog_title), "", options);
     }
 
     private String audioTrackSummary() {
@@ -982,40 +982,31 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     private void showAudioTracks() {
         if (current != null && current.iptv()) { internet.tracks(C.TRACK_TYPE_AUDIO, R.string.option_audio_tracks); return; }
         List<TvTrackInfo> tracks = playback.audioTracks();
-        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(R.string.option_audio_tracks)
-                .setNegativeButton(R.string.action_close, null);
-        boolean hasUnlabeledTrack = false;
         if (tracks.isEmpty()) {
-            builder.setMessage(R.string.audio_dialog_empty);
-        } else {
-            String[] labels = new String[tracks.size()];
-            int selected = TrackLabels.selectedIndex(tracks, playback.selectedAudioTrack());
-            long channel = playback.channelId();
-            for (int index = 0; index < tracks.size(); index++) {
-                TvTrackInfo track = tracks.get(index);
-                labels[index] = TrackLabels.label(this, track, index);
-                if (TrackLabels.trackName(this, track).isEmpty()) hasUnlabeledTrack = true;
-            }
-            builder.setSingleChoiceItems(labels, selected, (view, index) -> {
-                if (!playback.selectAudioTrack(channel, tracks.get(index).getId())) {
-                    Toast.makeText(this, R.string.audio_toast_changed, Toast.LENGTH_SHORT).show();
-                }
-                view.dismiss();
-            });
+            new AlertDialog.Builder(this).setTitle(R.string.option_audio_tracks)
+                    .setMessage(R.string.audio_dialog_empty)
+                    .setNegativeButton(R.string.action_close, null).show();
+            return;
         }
-        AlertDialog dialog = builder.show();
-        if (tracks.size() > 1 && hasUnlabeledTrack && dialog.getListView() != null) {
-            TvStyle style = new TvStyle(this);
-            TextView hint = new TextView(this);
-            hint.setText(R.string.audio_dialog_hint);
-            hint.setTextColor(TvStyle.MUTED);
-            hint.setTextSize(14f);
-            int padH = style.dp(24);
-            int padV = style.dp(12);
-            hint.setPadding(padH, padV, padH, padV);
-            hint.setFocusable(false);
-            dialog.getListView().addFooterView(hint, null, false);
+        int selected = TrackLabels.selectedIndex(tracks, playback.selectedAudioTrack());
+        long channel = playback.channelId();
+        boolean hasUnlabeledTrack = false;
+        List<TvComponents.ChoiceSheet.Option> options = new ArrayList<>();
+        for (int index = 0; index < tracks.size(); index++) {
+            TvTrackInfo track = tracks.get(index);
+            if (TrackLabels.trackName(this, track).isEmpty()) hasUnlabeledTrack = true;
+            String trackId = track.getId();
+            options.add(new TvComponents.ChoiceSheet.Option(
+                    TrackLabels.label(this, track, index),
+                    index == selected,
+                    () -> {
+                        if (!playback.selectAudioTrack(channel, trackId)) {
+                            Toast.makeText(this, R.string.audio_toast_changed, Toast.LENGTH_SHORT).show();
+                        }
+                    }));
         }
+        String subtitle = tracks.size() > 1 && hasUnlabeledTrack ? getString(R.string.audio_dialog_hint) : "";
+        TvComponents.ChoiceSheet.show(this, screen.style, getString(R.string.option_audio_tracks), subtitle, options);
     }
 
     private boolean isListingsPermissionPermanentlyDenied() {

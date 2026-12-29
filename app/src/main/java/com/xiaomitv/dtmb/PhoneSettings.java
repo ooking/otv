@@ -103,13 +103,18 @@ final class PhoneSettings {
                 Map<String,?> saved = prefs.getAll();
                 JSONArray sources = new JSONArray(), nodes = new JSONArray(), tiles = new JSONArray();
                 for (var f : feeds) {
-                    sources.put(new JSONObject().put("id",Long.toString(f.id())).put("name",f.name())
+                    JSONObject item = new JSONObject().put("id",Long.toString(f.id())).put("name",f.name())
                             .put("proxy",f.proxy()).put("enabled",f.enabled()).put("hours",f.hours())
                             .put("http",f.http()).put("guide",!f.guide().isEmpty()).put("custom",f.customGuide())
                             .put("count",f.proxy() ? f.nodes().size() : f.channels().size())
                             .put("updated",f.updated()).put("active",f == active)
                             .put("failed",Boolean.TRUE.equals(saved.get("failed_" + f.id())))
-                            .put("route",saved.get("route_feed_" + f.id())));
+                            .put("route",saved.get("route_feed_" + f.id()));
+                    if (!f.proxy()) {
+                        item.put("url", f.url());
+                        if (f.customGuide()) item.put("guideUrl", f.guide());
+                    }
+                    sources.put(item);
                 }
                 if (active != null) for (String route : catalog.network.history.order(active,0)) {
                     nodes.put(new JSONObject().put("value",route).put("name",IptvNetwork.label(route))

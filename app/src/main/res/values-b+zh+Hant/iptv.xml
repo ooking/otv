@@ -83,7 +83,15 @@
     <string name="ip_pair_error">無法啟動手機管理服務，請檢查電視區域網路連線</string>
     <string name="option_more">更多設定</string>
     <string name="exit_question">確定退出 OTV 嗎？</string>
+    <string name="exit_press_again">再按一次返回鍵退出 OTV</string>
     <string name="exit_app">退出</string>
+    <string name="options_phone_footer">訂閱、代理與頻道排序請在手機端完成</string>
+    <string name="phone_qr_caption">手機掃碼直達該頁面</string>
+    <string name="phone_browser_url_label">或手機瀏覽器直接輸入網址</string>
+    <string name="phone_pair_code_label">6 位配對碼（3 分鐘有效）</string>
+    <string name="phone_pair_sub_new">請使用手機掃碼或在瀏覽器輸入下方網址與配對碼進行設定。</string>
+    <string name="phone_pair_sub_connected">已配對手機可直接用瀏覽器開啟下方網址，或掃碼直達此頁（新裝置將取代原手機）。</string>
+    <string name="phone_desktop_tip">小提醒：可在手機瀏覽器選單選擇「加入主畫面」建立桌面捷徑（區域網路 HTTP 僅支援新增捷徑，無需安裝）。</string>
     <string name="ip_latency">節點延遲測試</string>
     <string name="ip_latency_all">測試全部節點</string>
     <string name="ip_latency_hint">HTTPS 204 · www.gstatic.com · 依延遲由低至高排列</string>

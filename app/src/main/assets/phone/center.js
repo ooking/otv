@@ -375,8 +375,7 @@ function aboutPage() {
             row('系统版本','Android '+state.options.android),
             row('应用版本',state.options.version),
             row('开源组件','OTV · MIT / Mihomo · GPLv3 / Media3 · Apache 2.0')
-        ),
-        foot('手机管理界面参考 Aerial TV，许可信息可在连接管理中查看。')
+        )
     );
 }
 function helpPage() {

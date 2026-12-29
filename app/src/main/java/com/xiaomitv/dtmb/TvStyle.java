@@ -1,7 +1,9 @@
 package com.xiaomitv.dtmb;
 
+import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
 import android.animation.StateListAnimator;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -12,32 +14,39 @@ import android.graphics.drawable.StateListDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 
+/**
+ * 统一电视端视觉规范（tvOS 影院玻璃风）：
+ * 柔和渐变遮罩、通透圆角毛玻璃、弹性聚焦缩放与高可读排版。
+ */
 final class TvStyle {
-    // 现代深色电视主题配色
-    static final int BG_DARK = 0xff101115;
-    static final int GRAPHITE = 0xff14151a;
-    static final int PANEL = 0xf01a1c23;
-    static final int TILE = 0xff22242c;
-    static final int TILE_BORDER = 0xff353844;
-    static final int GAP = 0xff17181f;
-    static final int EDGE = 0xff323540;
-    static final int TEXT = 0xfff5f6fa;
-    static final int MUTED = 0xff8c90a0;
+    static final int BG_DARK = 0xff090d16;
+    static final int GRAPHITE = 0xff111622;
+    static final int PANEL = 0xd9191e2a;
+    static final int GLASS_SURFACE = 0xcc1d2230;
+    static final int GLASS_STROKE = 0x2bffffff;
+    static final int TILE = 0xb8242a38;
+    static final int TILE_BORDER = 0x24ffffff;
+    static final int GAP = 0xff141824;
+    static final int EDGE = 0x30ffffff;
+    static final int TEXT = 0xfff7f8fc;
+    static final int MUTED = 0xb3d8dfee;
     static final int FOCUS = 0xffffffff;
-    static final int FOCUS_TEXT = 0xff101115;
-    static final int LIVE_TEXT = 0xff34d399;
-    static final int LIVE_BG = 0x2410b981;
+    static final int FOCUS_TEXT = 0xff0d111a;
+    static final int ACCENT = 0xff38bdf8;
+    static final int LIVE_TEXT = 0xff6ee7b7;
+    static final int LIVE_BG = 0x3810b981;
     static final int LIVE_BORDER = 0x6634d399;
     static final int LIVE_TEXT_ON_LIGHT = 0xff047857;
-    static final int LIVE_BG_ON_LIGHT = 0x1a059669;
-    static final int LIVE_BORDER_ON_LIGHT = 0x44059669;
-    static final int GOLD_GUIDE = 0xfff59e0b;
-    static final int PILL_DEFAULT = 0xff282b35;
+    static final int LIVE_BG_ON_LIGHT = 0x1f059669;
+    static final int LIVE_BORDER_ON_LIGHT = 0x55059669;
+    static final int GOLD_GUIDE = 0xfffbbf24;
+    static final int PILL_DEFAULT = 0x8c232836;
 
     private static final int[] FOCUSED = {android.R.attr.state_focused};
     private static final int[] SELECTED = {android.R.attr.state_selected};
@@ -59,7 +68,7 @@ final class TvStyle {
     }
 
     int insetY() {
-        return dp(Math.max(18, context.getResources().getConfiguration().screenHeightDp * 0.045f));
+        return dp(Math.max(18, context.getResources().getConfiguration().screenHeightDp * 0.042f));
     }
 
     TextView text(int size, int color, boolean medium) {
@@ -71,7 +80,7 @@ final class TvStyle {
     }
 
     TextView title(String label) {
-        TextView view = text(26, TEXT, true);
+        TextView view = text(24, TEXT, true);
         view.setText(label);
         return view;
     }
@@ -82,19 +91,46 @@ final class TvStyle {
     }
 
     GradientDrawable surface(int color, int radius, int stroke) {
+        return surface(color, radius, stroke, 1);
+    }
+
+    GradientDrawable surface(int color, int radius, int stroke, float strokeDp) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
         drawable.setCornerRadius(dp(radius));
-        if (stroke != Color.TRANSPARENT) drawable.setStroke(dp(1), stroke);
+        if (stroke != Color.TRANSPARENT) drawable.setStroke(Math.max(1, dp(strokeDp)), stroke);
         return drawable;
     }
 
+    /** tvOS 高不透深曜石圆角面板底盒（真机无背景模糊时避免透出后方新闻字幕） */
     GradientDrawable glassSurface() {
+        return tvOsGlass(24);
+    }
+
+    GradientDrawable tvOsGlass(int radiusDp) {
         GradientDrawable drawable = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xf520222a, 0xf514151a});
-        drawable.setCornerRadius(dp(20));
-        drawable.setStroke(dp(1), 0xff383b48);
+                new int[]{0xf7181f2e, 0xfa0f131d});
+        drawable.setCornerRadius(dp(radiusDp));
+        drawable.setStroke(Math.max(1, dp(1)), 0x33ffffff);
         return drawable;
+    }
+
+    /** 100% 不透明深色影院渐变底（用于电子节目表等高密度阅读页） */
+    GradientDrawable epgBackdrop() {
+        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xff0a0e18, 0xff0f1523, 0xff0b101b});
+    }
+
+    /** 顶部无边界柔和暗角渐变遮罩 */
+    GradientDrawable topScrim() {
+        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xe6060910, 0x8c060910, 0x00060910});
+    }
+
+    /** 底部无边界柔和暗角渐变遮罩 */
+    GradientDrawable bottomScrim() {
+        return new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[]{0xf2060910, 0xb8080c15, 0x33080c15, 0x00080c15});
     }
 
     LinearLayout panel(int horizontalPadding, int verticalPadding) {
@@ -124,7 +160,7 @@ final class TvStyle {
     Button capsuleButton(String label, Runnable onClick) {
         Button button = new Button(context);
         button.setText(label);
-        button.setTextSize(14);
+        button.setTextSize(13.5f);
         button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         button.setAllCaps(false);
         button.setGravity(Gravity.CENTER);
@@ -132,7 +168,7 @@ final class TvStyle {
         button.setMinimumWidth(0);
         button.setMinHeight(0);
         button.setMinimumHeight(0);
-        button.setPadding(dp(14), dp(6), dp(14), dp(6));
+        button.setPadding(dp(14), dp(7), dp(14), dp(7));
         trim(button, 1);
         button.setTextColor(focusText(TEXT));
         capsuleSurface(button);
@@ -142,12 +178,12 @@ final class TvStyle {
 
     Button capsuleButton(String label, int iconRes, Runnable onClick) {
         Button button = capsuleButton(label, onClick);
-        setLeadingIcon(button, iconRes, 16);
+        setLeadingIcon(button, iconRes, 15);
         return button;
     }
 
     void setLeadingIcon(TextView view, int iconRes, int sizeDp) {
-        setLeadingIcon(view, iconRes, sizeDp, 8);
+        setLeadingIcon(view, iconRes, sizeDp, 7);
     }
 
     void setLeadingIcon(TextView view, int iconRes, int sizeDp, int paddingDp) {
@@ -161,18 +197,18 @@ final class TvStyle {
 
     void styleLiveBadge(TextView badge, boolean onLight) {
         badge.setGravity(Gravity.CENTER_VERTICAL);
-        badge.setPadding(dp(7), dp(2), dp(8), dp(2));
+        badge.setPadding(dp(8), dp(2), dp(8), dp(2));
         badge.setTextColor(onLight ? LIVE_TEXT_ON_LIGHT : LIVE_TEXT);
         badge.setBackground(surface(
                 onLight ? LIVE_BG_ON_LIGHT : LIVE_BG,
                 99,
                 onLight ? LIVE_BORDER_ON_LIGHT : LIVE_BORDER));
-        setLeadingIcon(badge, R.drawable.ic_playing, 11, 4);
+        setLeadingIcon(badge, R.drawable.ic_playing, 10, 4);
     }
 
     void styleSelectableLiveBadge(TextView badge) {
         badge.setGravity(Gravity.CENTER_VERTICAL);
-        badge.setPadding(dp(7), dp(2), dp(8), dp(2));
+        badge.setPadding(dp(8), dp(2), dp(8), dp(2));
         badge.setDuplicateParentStateEnabled(true);
         ColorStateList textColors = new ColorStateList(
                 new int[][]{SELECTED, FOCUSED, DEFAULT},
@@ -183,7 +219,7 @@ final class TvStyle {
         background.addState(FOCUSED, surface(LIVE_BG_ON_LIGHT, 99, LIVE_BORDER_ON_LIGHT));
         background.addState(DEFAULT, surface(LIVE_BG, 99, LIVE_BORDER));
         badge.setBackground(background);
-        setLeadingIcon(badge, R.drawable.ic_playing, 11, 4);
+        setLeadingIcon(badge, R.drawable.ic_playing, 10, 4);
     }
 
     ColorStateList focusText(int restingColor) {
@@ -193,35 +229,58 @@ final class TvStyle {
 
     void capsuleSurface(View view) {
         StateListDrawable background = new StateListDrawable();
-        background.addState(FOCUSED, surface(FOCUS, 18, Color.TRANSPARENT));
-        background.addState(SELECTED, surface(FOCUS, 18, Color.TRANSPARENT));
-        background.addState(DEFAULT, surface(PILL_DEFAULT, 18, 0x33ffffff));
+        background.addState(FOCUSED, surface(FOCUS, 99, Color.TRANSPARENT));
+        background.addState(SELECTED, surface(FOCUS, 99, Color.TRANSPARENT));
+        background.addState(DEFAULT, surface(0xe01a2130, 99, 0x33ffffff));
         view.setBackground(background);
-        attachElevation(view, dp(3));
+        attachTvOsFocus(view, 1.04f, dp(6));
     }
 
     void focusSurface(View view) {
         StateListDrawable background = new StateListDrawable();
-        background.addState(FOCUSED, surface(FOCUS, 12, Color.TRANSPARENT));
-        background.addState(SELECTED, surface(FOCUS, 12, Color.TRANSPARENT));
-        background.addState(DEFAULT, surface(TILE, 12, TILE_BORDER));
+        background.addState(FOCUSED, surface(FOCUS, 14, Color.TRANSPARENT));
+        background.addState(SELECTED, surface(FOCUS, 14, Color.TRANSPARENT));
+        background.addState(DEFAULT, surface(0x1effffff, 14, 0x1cffffff));
         view.setBackground(background);
-        attachElevation(view, dp(4));
+        attachTvOsFocus(view, 1.03f, dp(4));
+    }
+
+    /** 滚动列表内的全宽行样式：不做水平放大，杜绝聚焦时左右边缘被滚动容器裁切 */
+    void listRowSurface(View view) {
+        StateListDrawable background = new StateListDrawable();
+        background.addState(FOCUSED, surface(FOCUS, 13, Color.TRANSPARENT));
+        background.addState(SELECTED, surface(FOCUS, 13, Color.TRANSPARENT));
+        background.addState(DEFAULT, surface(0x1cffffff, 13, 0x1affffff));
+        view.setBackground(background);
+        attachElevation(view, dp(3));
     }
 
     void attachElevation(View view, int height) {
-        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
+        attachTvOsFocus(view, 1.0f, height);
+    }
+
+    /** tvOS 经典弹性聚焦反馈：平滑放大 + 抬升阴影 */
+    void attachTvOsFocus(View view, float scale, int elevationPx) {
+        if (!ValueAnimator.areAnimatorsEnabled()) {
             view.setStateListAnimator(null);
             return;
         }
         StateListAnimator animator = new StateListAnimator();
-        animator.addState(FOCUSED, elevation(view, height));
-        animator.addState(SELECTED, elevation(view, height));
-        animator.addState(DEFAULT, elevation(view, 0));
+        animator.addState(FOCUSED, focusAnimator(view, scale, elevationPx));
+        animator.addState(SELECTED, focusAnimator(view, scale, elevationPx));
+        animator.addState(DEFAULT, focusAnimator(view, 1f, 0));
         view.setStateListAnimator(animator);
     }
 
-    private ObjectAnimator elevation(View view, int value) {
-        return ObjectAnimator.ofFloat(view, View.TRANSLATION_Z, value).setDuration(120);
+    private AnimatorSet focusAnimator(View view, float scale, int elevationPx) {
+        AnimatorSet set = new AnimatorSet();
+        set.setDuration(150);
+        set.setInterpolator(new DecelerateInterpolator(1.6f));
+        set.playTogether(
+                ObjectAnimator.ofFloat(view, View.SCALE_X, scale),
+                ObjectAnimator.ofFloat(view, View.SCALE_Y, scale),
+                ObjectAnimator.ofFloat(view, View.TRANSLATION_Z, elevationPx)
+        );
+        return set;
     }
 }

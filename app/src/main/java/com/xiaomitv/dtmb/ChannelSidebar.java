@@ -8,7 +8,9 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import com.xiaomitv.dtmb.TvListings.Channel;
@@ -22,7 +24,21 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
 
+/**
+ * tvOS 风格无边界底部选台浮层（Shelf）：
+ * 上方为可复用悬浮分段胶囊栏（实时切分组）与快捷胶囊，下方为 16:9 影院大卡片走马灯，
+ * 焦点态采用 tvOS 经典 1.07x 弹性放大 + 纯白外光环，保留海报渐变质感。
+ */
 final class ChannelSidebar {
+    private static final int[][] CARD_GRADIENTS = {
+            {0xd91d4e89, 0xe80f1d36},
+            {0xd90f6b5c, 0xe80d1d24},
+            {0xd97c4a1d, 0xe81f1612},
+            {0xd9433878, 0xe8141428},
+            {0xd97a2944, 0xe8201219},
+            {0xd9155e75, 0xe80d1c26}
+    };
+
     final LinearLayout view;
     private final Context context;
     private final TvStyle style;
@@ -31,12 +47,11 @@ final class ChannelSidebar {
     private final SimpleDateFormat clockFormat;
     private final ChannelPreviews previews;
 
-    // 顶部控制胶囊行 (图 2 胶囊条)
-    private final LinearLayout controlsRow;
-    private final Button filterBtn;
+    // 顶部行：可复用悬浮分段胶囊栏 + 右侧快捷操作胶囊 + 时钟
+    private final TvComponents.PillBar groupBar;
+    private final Button browseBtn;
     private final Button guideBtn;
     private final Button optionsBtn;
-    private final Button helpBtn;
     private final TextView clockView;
     private final Runnable clockTicker = new Runnable() {
         @Override
@@ -45,15 +60,14 @@ final class ChannelSidebar {
             view.postDelayed(this, 15_000L);
         }
     };
-    private boolean showingFavorites;
     private int windowStart;
     private static final int CARD_WINDOW = 15;
 
-    // 中部横向电视频道走马灯 (图 2 底部横向频道卡片)
+    // 下方横向 16:9 影院频道卡片走马灯
     private final HorizontalScrollView scroll;
     private final LinearLayout cardsContainer;
 
-    // 提示及空状态操作区
+    // 空状态区
     private final LinearLayout emptyContainer;
     private final TextView emptyText;
     private final Button emptyActionBtn;
@@ -71,61 +85,51 @@ final class ChannelSidebar {
         this.style = style;
         this.actions = actions;
         this.timeFormat = android.text.format.DateFormat.getTimeFormat(context);
-        this.clockFormat = new SimpleDateFormat(
-                context.getString(R.string.guide_clock_format),
-                AppLanguage.activeLocale(context));
+        this.clockFormat = new SimpleDateFormat("HH:mm", AppLanguage.activeLocale(context));
 
-        // 底部整体浮层面板：深色毛玻璃，位于屏幕下部
+        // 无边界底部柔和渐变遮罩，取代硬边框贴边抽屉
         view = new LinearLayout(context);
         view.setOrientation(LinearLayout.VERTICAL);
-        view.setBackground(bottomGlassSurface());
-        view.setPadding(style.dp(28), style.dp(18), style.dp(28), style.dp(20));
+        view.setBackground(style.bottomScrim());
+        view.setClipChildren(false);
+        view.setClipToPadding(false);
+        view.setPadding(style.insetX(), style.dp(42), style.insetX(), style.insetY());
 
-        // 1. 控制胶囊行
-        controlsRow = new LinearLayout(context);
+        // 1. 顶部控制行：左侧精简分组胶囊栏（严格裁剪防溢出），右侧快捷操作与时钟
+        LinearLayout controlsRow = new LinearLayout(context);
         controlsRow.setOrientation(LinearLayout.HORIZONTAL);
         controlsRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams controlsParams = new LinearLayout.LayoutParams(-1, -2);
-        controlsParams.bottomMargin = style.dp(14);
+        controlsParams.bottomMargin = style.dp(12);
         view.addView(controlsRow, controlsParams);
 
-        filterBtn = style.capsuleButton(context.getString(R.string.sidebar_all_channels), R.drawable.ic_channels, actions::filter);
+        groupBar = new TvComponents.PillBar(context, style);
+        groupBar.setSelectOnFocus(false);
+        groupBar.setOnSelect(actions::selectGroup);
+        groupBar.setOnMoveOut(null, this::focusPrimaryContent);
+        LinearLayout.LayoutParams groupLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        groupLp.rightMargin = style.dp(12);
+        controlsRow.addView(groupBar.view, groupLp);
+
+        browseBtn = style.capsuleButton(context.getString(R.string.ip_browse), R.drawable.ic_channels, actions::browse);
         guideBtn = style.capsuleButton(context.getString(R.string.sidebar_guide), R.drawable.ic_guide, actions::openGuide);
         optionsBtn = style.capsuleButton(context.getString(R.string.sidebar_options), R.drawable.ic_settings, actions::options);
-        helpBtn = style.capsuleButton(context.getString(R.string.sidebar_help), R.drawable.ic_help, actions::openHelp);
-
-        addCapsule(controlsRow, filterBtn);
-        Button browse = style.capsuleButton(context.getString(R.string.ip_browse), R.drawable.ic_channels, actions::browse);
-        addCapsule(controlsRow, browse);
+        addCapsule(controlsRow, browseBtn);
         addCapsule(controlsRow, guideBtn);
         addCapsule(controlsRow, optionsBtn);
-        addCapsule(controlsRow, helpBtn);
 
-        // 右侧单行展示当前日期与时间（等宽数字对齐，强制单行不断行）
-        View spacer = new View(context);
-        spacer.setFocusable(false);
-        spacer.setMinimumWidth(style.dp(14));
-        spacer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        controlsRow.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-
-        clockView = style.text(12, 0xffd4d8e4, true);
-        clockView.setTextSize(12.5f);
-        clockView.setFontFeatureSettings("tnum");
-        clockView.setSingleLine(true);
-        style.trim(clockView, 1);
+        clockView = TvComponents.glassChip(context, style, "");
         clockView.setFocusable(false);
-        clockView.setPadding(style.dp(12), style.dp(5), style.dp(12), style.dp(5));
-        clockView.setBackground(style.surface(0x66222530, 12, 0x28ffffff));
         refreshClock();
         controlsRow.addView(clockView, new LinearLayout.LayoutParams(-2, -2));
 
         // 2. 空状态提示与快捷操作按钮
         emptyContainer = new LinearLayout(context);
         emptyContainer.setOrientation(LinearLayout.VERTICAL);
-        emptyContainer.setPadding(style.dp(4), style.dp(10), style.dp(4), style.dp(8));
+        emptyContainer.setPadding(style.dp(4), style.dp(12), style.dp(4), style.dp(8));
         emptyContainer.setVisibility(View.GONE);
 
-        emptyText = style.text(16, 0xffc4c8d6, false);
+        emptyText = style.text(16, 0xd8e0ecff, false);
         emptyContainer.addView(emptyText, new LinearLayout.LayoutParams(-1, -2));
 
         emptyActionBtn = style.capsuleButton("", () -> {
@@ -139,13 +143,14 @@ final class ChannelSidebar {
         emptyContainer.addView(emptyActionBtn, emptyBtnParams);
         view.addView(emptyContainer, new LinearLayout.LayoutParams(-1, -2));
 
-        // 3. 横向电视频道卡片走马灯
+        // 3. 下方横向 16:9 影院频道卡片走马灯（左右留足安全内边距，防止聚焦放大被边沿裁切）
         scroll = new HorizontalScrollView(context);
         scroll.setHorizontalScrollBarEnabled(false);
         scroll.setHorizontalFadingEdgeEnabled(false);
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setClipChildren(false);
         scroll.setClipToPadding(false);
+        scroll.setPadding(style.dp(12), style.dp(14), style.dp(12), style.dp(14));
 
         cardsContainer = new LinearLayout(context);
         cardsContainer.setOrientation(LinearLayout.HORIZONTAL);
@@ -162,14 +167,12 @@ final class ChannelSidebar {
             }
             return false;
         };
-        filterBtn.setOnKeyListener(topRowDownListener);
-        browse.setOnKeyListener(topRowDownListener);
+        browseBtn.setOnKeyListener(topRowDownListener);
         guideBtn.setOnKeyListener(topRowDownListener);
         optionsBtn.setOnKeyListener(topRowDownListener);
-        helpBtn.setOnKeyListener(topRowDownListener);
         emptyActionBtn.setOnKeyListener((v, keyCode, event) -> {
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP && event.getAction() == KeyEvent.ACTION_DOWN) {
-                filterBtn.requestFocus();
+                groupBar.focusActive();
                 return true;
             }
             return keyCode == KeyEvent.KEYCODE_DPAD_LEFT
@@ -180,26 +183,13 @@ final class ChannelSidebar {
 
     private void addCapsule(LinearLayout parent, Button button) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.rightMargin = style.dp(10);
+        lp.rightMargin = style.dp(8);
         parent.addView(button, lp);
     }
 
-    private GradientDrawable bottomGlassSurface() {
-        GradientDrawable drawable = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xf21a1c24, 0xf9101116});
-        drawable.setCornerRadii(new float[]{
-                style.dp(24), style.dp(24),
-                style.dp(24), style.dp(24),
-                0, 0,
-                0, 0
-        });
-        drawable.setStroke(style.dp(1), 0x33ffffff);
-        return drawable;
-    }
-
     void startClock() {
-        stopClock();
         refreshClock();
+        view.removeCallbacks(clockTicker);
         view.postDelayed(clockTicker, 15_000L);
     }
 
@@ -213,40 +203,33 @@ final class ChannelSidebar {
 
     void update(List<Channel> channels, Set<String> favorites, long playingId, boolean onlyFavorites,
                 TvScreen.EmptyState emptyState, Function<Channel, Program> nowPlaying) {
-        refreshClock();
-        boolean cardHadFocus = cardsContainer.hasFocus();
-        boolean actionWasVisible = emptyActionBtn.getVisibility() == View.VISIBLE;
-        boolean actionHadFocus = emptyActionBtn.hasFocus();
         boolean sidebarHasFocus = view.hasFocus();
-        long focusId = this.playingId == playingId ? selectedId : playingId;
+        boolean groupHadFocus = groupBar.containsFocus();
+        boolean cardHadFocus = cardsContainer.hasFocus();
+        boolean actionHadFocus = emptyActionBtn.isFocused();
+        boolean actionWasVisible = emptyActionBtn.getVisibility() == View.VISIBLE;
+        long focusId = selectedId != -1 ? selectedId : playingId;
+
         this.channels = channels;
         this.favorites = favorites;
         this.playingId = playingId;
         this.nowPlaying = nowPlaying;
 
-        filterBtn.setText(actions.groupLabel());
-        filterBtn.setMaxWidth(style.dp(165));
-        filterBtn.setSingleLine();
-        filterBtn.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        if (showingFavorites != onlyFavorites) {
-            showingFavorites = onlyFavorites;
-            style.setLeadingIcon(filterBtn,
-                    onlyFavorites ? R.drawable.ic_favorite : R.drawable.ic_channels, 16);
-        }
-        emptyText.setText(emptyState.message());
-        emptyAction = emptyState.action();
-        boolean showAction = channels.isEmpty() && emptyState.hasAction();
-        if (showAction) {
-            emptyActionBtn.setText(emptyState.actionLabel());
-            if (emptyState.iconRes() != 0) {
-                style.setLeadingIcon(emptyActionBtn, emptyState.iconRes(), 16);
-            } else {
-                emptyActionBtn.setCompoundDrawablesRelative(null, null, null, null);
-            }
-            emptyActionBtn.setVisibility(View.VISIBLE);
+        groupBar.setItems(actions.groupItems(), actions.activeGroupKey());
+
+        TvScreen.EmptyState effectiveEmpty = onlyFavorites && channels.isEmpty()
+                ? TvScreen.EmptyState.messageOnly(context.getString(R.string.empty_no_favorites))
+                : emptyState;
+        emptyText.setText(effectiveEmpty.message());
+        emptyAction = effectiveEmpty.action();
+        boolean showAction = channels.isEmpty() && effectiveEmpty.hasAction();
+        emptyActionBtn.setText(effectiveEmpty.actionLabel());
+        if (showAction && effectiveEmpty.iconRes() != 0) {
+            style.setLeadingIcon(emptyActionBtn, effectiveEmpty.iconRes(), 16);
         } else {
-            emptyActionBtn.setVisibility(View.GONE);
+            emptyActionBtn.setCompoundDrawablesRelative(null, null, null, null);
         }
+        emptyActionBtn.setVisibility(showAction ? View.VISIBLE : View.GONE);
         emptyContainer.setVisibility(channels.isEmpty() ? View.VISIBLE : View.GONE);
         scroll.setVisibility(channels.isEmpty() ? View.GONE : View.VISIBLE);
 
@@ -255,15 +238,15 @@ final class ChannelSidebar {
             if (channels.get(i).id() == focusId) { target = i; break; }
         }
         buildCards(target);
+        if (groupHadFocus) return;
         if (channels.isEmpty()) {
-            // 空状态按钮出现或原本聚焦于内容区时，自动引导焦点至主操作按钮
             if (showAction && (cardHadFocus || actionHadFocus || (!actionWasVisible && sidebarHasFocus))) {
                 emptyActionBtn.requestFocus();
             } else if ((cardHadFocus || actionHadFocus) && !focusEmptyAction()) {
-                filterBtn.requestFocus();
+                groupBar.focusActive();
             }
         } else if ((cardHadFocus || actionHadFocus) && !focusCard(focusId)) {
-            filterBtn.requestFocus();
+            groupBar.focusActive();
         }
     }
 
@@ -272,61 +255,89 @@ final class ChannelSidebar {
         cardsContainer.removeAllViews();
         if (channels.isEmpty()) return;
 
-        int cardWidth = style.dp(196);
-        int cardHeight = style.dp(102);
+        int cardWidth = style.dp(212);
 
         for (int i = windowStart; i < Math.min(channels.size(), windowStart + CARD_WINDOW); i++) {
             Channel channel = channels.get(i);
             Program program = nowPlaying.apply(channel);
             boolean isCurrentPlaying = (playingId == channel.id());
+            int[] palette = CARD_GRADIENTS[Math.abs((int) (channel.id() % CARD_GRADIENTS.length))];
 
-            // 单个卡片容器
+            // tvOS 16:9 影院大卡片容器
             LinearLayout card = new LinearLayout(context);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setFocusable(true);
             card.setFocusableInTouchMode(true);
             card.setClickable(true);
-            card.setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10));
-            style.attachElevation(card, style.dp(6));
+            card.setClipToOutline(true);
+            style.attachTvOsFocus(card, 1.07f, style.dp(12));
 
-            // 1. 顶部行：台号徽章 + 频道名 + 播放状态点
+            // 上半部：海报渐变区（台号胶囊 + LIVE 徽章 + 台标 + 频道名）
+            LinearLayout poster = new LinearLayout(context);
+            poster.setOrientation(LinearLayout.VERTICAL);
+            poster.setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10));
+            GradientDrawable posterBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, palette);
+            posterBg.setCornerRadii(new float[]{
+                    style.dp(15), style.dp(15), style.dp(15), style.dp(15), 0, 0, 0, 0
+            });
+            poster.setBackground(posterBg);
+
             LinearLayout topRow = new LinearLayout(context);
             topRow.setOrientation(LinearLayout.HORIZONTAL);
             topRow.setGravity(Gravity.CENTER_VERTICAL);
 
-            // 电台序号：不固定 3 位，有数字直接用数字
             String numStr = channel.number().isEmpty() ? String.valueOf(channel.id()) : channel.number();
-            TextView numBadge = style.text(12, 0xffa0a4b5, true);
+            TextView numBadge = style.text(11, 0xf2ffffff, true);
+            numBadge.setFontFeatureSettings("tnum");
             numBadge.setText(favorites.contains(Long.toString(channel.id())) ? "★ " + numStr : numStr);
-            numBadge.setPadding(style.dp(6), style.dp(1), style.dp(6), style.dp(2));
-            numBadge.setBackground(style.surface(0x33ffffff, 6, Color.TRANSPARENT));
+            numBadge.setPadding(style.dp(7), style.dp(2), style.dp(7), style.dp(2));
+            numBadge.setBackground(style.surface(0x55000000, 7, Color.TRANSPARENT));
             topRow.addView(numBadge);
 
-            TextView nameView = style.text(14, 0xffffffff, true);
+            View topSpacer = new View(context);
+            topRow.addView(topSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+            if (isCurrentPlaying) {
+                TextView liveBadge = TvComponents.liveBadge(context, style, context.getString(R.string.badge_playing), false);
+                topRow.addView(liveBadge);
+            }
+            poster.addView(topRow);
+
+            LinearLayout posterBottom = new LinearLayout(context);
+            posterBottom.setOrientation(LinearLayout.HORIZONTAL);
+            posterBottom.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(-1, -2);
+            pbLp.topMargin = style.dp(14);
+            poster.addView(posterBottom, pbLp);
+
+            TextView nameView = style.text(15, TvStyle.TEXT, true);
             nameView.setText(channel.name());
             style.trim(nameView, 1);
-            LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(0, -2, 1f);
-            nameLp.leftMargin = style.dp(8);
-            topRow.addView(nameView, nameLp);
+            posterBottom.addView(nameView, new LinearLayout.LayoutParams(0, -2, 1f));
 
-            // 播放中胶囊徽章
-            TextView liveBadge = style.text(10, TvStyle.LIVE_TEXT, true);
-            liveBadge.setText(R.string.badge_playing);
-            style.styleLiveBadge(liveBadge, false);
-            liveBadge.setVisibility(isCurrentPlaying ? View.VISIBLE : View.GONE);
-            LinearLayout.LayoutParams liveLp = new LinearLayout.LayoutParams(-2, -2);
-            liveLp.leftMargin = style.dp(6);
-            topRow.addView(liveBadge, liveLp);
+            android.graphics.Bitmap image = channel.logo().startsWith("local:") ? null : previews.get(channel);
+            if (image != null || !channel.logo().isEmpty()) {
+                ImageView thumbnail = new ImageView(context);
+                thumbnail.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                if (image != null) thumbnail.setImageBitmap(image);
+                else previews.loadLogo(channel, thumbnail);
+                thumbnail.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(style.dp(46), style.dp(24));
+                size.leftMargin = style.dp(6);
+                posterBottom.addView(thumbnail, size);
+            }
 
-            card.addView(topRow);
+            card.addView(poster, new LinearLayout.LayoutParams(-1, style.dp(74)));
 
-            // 2. 中部播放进度条（取代原先的普通分割线）
-            android.widget.ProgressBar progressBar = new android.widget.ProgressBar(context, null,
-                    android.R.attr.progressBarStyleHorizontal);
-            progressBar.setMax(1000);
+            // 下半部：玻璃信息区（极细进度条 + 当前节目 + 时间）
+            LinearLayout info = new LinearLayout(context);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(10));
+
+            ProgressBar progressBar = TvComponents.progressBar(context, style, 3, false);
             LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(-1, style.dp(3));
-            progressParams.setMargins(0, style.dp(8), 0, style.dp(6));
-            card.addView(progressBar, progressParams);
+            progressParams.bottomMargin = style.dp(6);
+            info.addView(progressBar, progressParams);
 
             long nowTime = System.currentTimeMillis();
             boolean hasProgram = (program != null);
@@ -337,99 +348,69 @@ final class ChannelSidebar {
                 progressBar.setVisibility(View.VISIBLE);
             } else {
                 progressBar.setProgress(0);
-                progressBar.setVisibility(hasProgram ? View.VISIBLE : View.INVISIBLE);
+                progressBar.setVisibility(View.GONE);
             }
 
-            // 3. 底部：播出完整起止时间与节目名
-            TextView timeView = style.text(11, 0xff9094a6, false);
-            style.trim(timeView, 1);
-            if (program != null) {
-                timeView.setText(timeFormat.format(new Date(program.start())) + " ~ "
-                        + timeFormat.format(new Date(program.end())));
-            } else {
-                if (channel.iptv()) timeView.setText("IPTV");
-                else timeView.setText(R.string.sidebar_current_slot);
-            }
-            LinearLayout details = new LinearLayout(context);
-            details.setGravity(Gravity.CENTER_VERTICAL);
-            card.addView(details, new LinearLayout.LayoutParams(-1, -2));
-            LinearLayout labels = new LinearLayout(context);
-            labels.setOrientation(LinearLayout.VERTICAL);
-            details.addView(labels, new LinearLayout.LayoutParams(0, -2, 1f));
-            labels.addView(timeView);
-
-            TextView progView = style.text(13, 0xffdcdfe8, true);
+            TextView progView = style.text(13, 0xf2ffffff, true);
             style.trim(progView, 1);
-            progView.setPadding(0, style.dp(2), 0, 0);
             if (program != null) {
                 progView.setText(program.title());
+            } else if (channel.iptv()) {
+                progView.setText(channel.group().isEmpty() ? channel.name() : channel.group());
             } else {
-                if (channel.iptv()) progView.setText(channel.group().isEmpty() ? channel.name() : channel.group());
-                else progView.setText(isCurrentPlaying ? R.string.sidebar_on_air : R.string.sidebar_no_program);
+                progView.setText(isCurrentPlaying ? R.string.sidebar_on_air : R.string.sidebar_no_program);
             }
-            labels.addView(progView);
-            android.graphics.Bitmap image = channel.logo().startsWith("local:") ? null : previews.get(channel);
-            if (image != null || !channel.logo().isEmpty()) {
-                android.widget.ImageView thumbnail = new android.widget.ImageView(context);
-                if (image != null) thumbnail.setImageBitmap(image);
-                else previews.loadLogo(channel,thumbnail);
-                thumbnail.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(style.dp(56), style.dp(32));
-                size.leftMargin = style.dp(6);
-                details.addView(thumbnail, size);
-            }
+            info.addView(progView);
 
-            // 动态焦点样式切换函数（彻底解决白底白字问题，确保高对比度）
+            TextView timeView = style.text(11, TvStyle.MUTED, false);
+            timeView.setFontFeatureSettings("tnum");
+            style.trim(timeView, 1);
+            timeView.setPadding(0, style.dp(2), 0, 0);
+            if (program != null) {
+                timeView.setText(timeFormat.format(new Date(program.start())) + " – "
+                        + timeFormat.format(new Date(program.end())));
+            } else {
+                timeView.setText(channel.iptv() ? "IPTV" : context.getString(R.string.sidebar_current_slot));
+            }
+            info.addView(timeView);
+
+            card.addView(info, new LinearLayout.LayoutParams(-1, -2));
+
+            // tvOS 焦点样式：高不透深曜石下半底色（避免透出新闻字幕），聚焦时亮白细外光环
             Runnable applyStyle = () -> {
                 boolean hasFocus = card.isFocused();
                 if (hasFocus) {
-                    // 聚焦态：纯白底色，深黑色文字
-                    card.setBackground(style.surface(0xffffffff, 12, Color.TRANSPARENT));
-                    numBadge.setBackground(style.surface(0x1a000000, 6, Color.TRANSPARENT));
-                    numBadge.setTextColor(0xff4b5563);
-                    nameView.setTextColor(0xff121316); // 纯黑粗体电台名！彻底解决看不见问题
-                    progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff2563eb));
-                    progressBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x22000000));
-                    timeView.setTextColor(0xff6b7280);
-                    progView.setTextColor(0xff121316); // 纯黑粗体节目名！
-                    if (isCurrentPlaying) style.styleLiveBadge(liveBadge, true);
+                    card.setBackground(style.surface(0xf71c2334, 16, 0xf2ffffff, 2f));
                 } else {
-                    // 未聚焦态：深灰半透，白色及浅灰文字
-                    card.setBackground(style.surface(0xdf222530, 12, 0x33ffffff));
-                    numBadge.setBackground(style.surface(0x33ffffff, 6, Color.TRANSPARENT));
-                    numBadge.setTextColor(0xffa0a4b5);
-                    nameView.setTextColor(0xffffffff);
-                    progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff3b82f6));
-                    progressBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x26ffffff));
-                    timeView.setTextColor(0xff9094a6);
-                    progView.setTextColor(0xffdcdfe8);
-                    if (isCurrentPlaying) style.styleLiveBadge(liveBadge, false);
+                    card.setBackground(style.surface(0xee121724, 16, 0x2bffffff, 1f));
                 }
             };
-
-            // 应用初始样式
             applyStyle.run();
 
-            // 点击与按键切台
             final Channel currentChannel = channel;
             int cardIndex = i;
             card.setOnClickListener(v -> actions.select(currentChannel));
             card.setOnKeyListener((v, keyCode, event) -> handleCardKey(cardIndex, keyCode, event));
-
             card.setOnFocusChangeListener((v, hasFocus) -> {
                 applyStyle.run();
-                if (hasFocus) selectedId = currentChannel.id();
+                if (hasFocus) {
+                    selectedId = currentChannel.id();
+                    scroll.post(() -> {
+                        int targetScroll = card.getLeft() - (scroll.getWidth() - card.getWidth()) / 2;
+                        scroll.smoothScrollTo(Math.max(0, targetScroll), 0);
+                    });
+                }
             });
 
-            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(cardWidth, cardHeight);
-            cardParams.rightMargin = style.dp(12);
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(cardWidth, -2);
+            cardParams.rightMargin = style.dp(14);
             cardsContainer.addView(card, cardParams);
         }
     }
 
     private boolean handleCardKey(int cardIndex, int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP && event.getAction() == KeyEvent.ACTION_DOWN) {
-            guideBtn.requestFocus();
+            groupBar.focusActive();
             return true;
         }
         if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
@@ -440,54 +421,50 @@ final class ChannelSidebar {
             if (index < 0 || index >= channels.size()) return true;
             if (index < windowStart || index >= windowStart + CARD_WINDOW) buildCards(index);
             View next = cardsContainer.getChildAt(index - windowStart);
-            // 滚动容器会在相邻卡片超出可见范围时将它移入视野。
             if (next != null) next.requestFocus(right ? View.FOCUS_RIGHT : View.FOCUS_LEFT);
         }
         return true;
     }
 
     void restoreFocus(View previousFocus) {
-        if (previousFocus != null
-                && previousFocus.getVisibility() == View.VISIBLE
-                && (previousFocus.getParent() == cardsContainer
-                || previousFocus.getParent() == controlsRow
-                || previousFocus == emptyActionBtn)
+        if (previousFocus != null && previousFocus.isAttachedToWindow() && previousFocus.isShown()
                 && previousFocus.requestFocus()) {
             return;
         }
-        if (!focusCard(selectedId) && !focusEmptyAction()) filterBtn.requestFocus();
+        focusInitial();
     }
 
     void focusInitial() {
-        selectedId = -1;
-        if (!focusCard(playingId) && !focusEmptyAction()) filterBtn.requestFocus();
+        selectedId = playingId;
+        if (focusCard(playingId)) return;
+        if (focusEmptyAction()) return;
+        groupBar.focusActive();
     }
 
-    private boolean focusPrimaryContent() {
-        if (!channels.isEmpty()) return focusCard(selectedId);
-        return focusEmptyAction();
+    private void focusPrimaryContent() {
+        if (!focusCard(selectedId != -1 ? selectedId : playingId) && !focusEmptyAction()) {
+            groupBar.focusActive();
+        }
     }
 
     private boolean focusEmptyAction() {
-        return emptyContainer.getVisibility() == View.VISIBLE
-                && emptyActionBtn.getVisibility() == View.VISIBLE
-                && emptyActionBtn.requestFocus();
+        return emptyActionBtn.getVisibility() == View.VISIBLE && emptyActionBtn.requestFocus();
     }
 
-    private boolean focusCard(long preferredId) {
-        int targetIndex = 0;
+    private boolean focusCard(long channelId) {
+        if (channels.isEmpty()) return false;
+        int target = 0;
         for (int i = 0; i < channels.size(); i++) {
-            long id = channels.get(i).id();
-            if (id == preferredId) {
-                targetIndex = i;
-                break;
-            }
-            if (id == playingId) targetIndex = i;
+            if (channels.get(i).id() == channelId) { target = i; break; }
         }
-        if (targetIndex < windowStart || targetIndex >= windowStart + CARD_WINDOW) buildCards(targetIndex);
-        View card = cardsContainer.getChildAt(targetIndex - windowStart);
-        if (card == null || !card.requestFocus()) return false;
-        selectedId = channels.get(targetIndex).id();
-        return true;
+        if (target < windowStart || target >= windowStart + CARD_WINDOW) buildCards(target);
+        View card = cardsContainer.getChildAt(target - windowStart);
+        if (card == null) return false;
+        boolean focused = card.requestFocus();
+        scroll.post(() -> {
+            int offset = card.getLeft() - (scroll.getWidth() - card.getWidth()) / 2;
+            scroll.scrollTo(Math.max(0, offset), 0);
+        });
+        return focused;
     }
 }

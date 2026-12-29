@@ -291,10 +291,6 @@ function render() {
 }
 for (const button of $('nav').children) button.onclick = () => navigate(button.dataset.tab);
 $('#session').onclick = () => {
-    const license = el('a','item tint','Aerial TV · MIT License');
-    license.href = '/aerial-license.txt';
-    license.target = '_blank';
-    license.rel = 'noopener';
     show('连接管理',null,null,
         list(
             row(state.device,'当前局域网地址：' + location.origin),
@@ -308,9 +304,7 @@ $('#session').onclick = () => {
             row('iPhone · Safari','轻点底部「分享」→「添加到主屏幕」'),
             row('Android · Chrome / 系统浏览器','轻点右上角菜单 →「添加到主屏幕」或「创建桌面快捷方式」')
         ),
-        foot('说明：局域网 HTTP 网页不支持安装为原生应用，只能添加桌面快捷方式。若电视 IP 改变请重新访问新地址。'),
-        title('界面参考'),
-        list(license)
+        foot('说明：局域网 HTTP 网页不支持安装为原生应用，只能添加桌面快捷方式。若电视 IP 改变请重新访问新地址。')
     );
 };
 
@@ -511,9 +505,11 @@ function refreshGuide(feed) {
 }
 
 function form(proxy,old=null,draft={},backFn=null) {
-    const link = field('订阅链接',draft.url||'',old?'留空则保留原链接':'粘贴 https:// 开头的订阅地址','url');
+    const initUrl = draft.url ?? (!proxy ? (old?.url || '') : '');
+    const initGuide = draft.guide ?? (!proxy ? (old?.guideUrl || '') : '');
+    const link = field('订阅链接', initUrl, old && proxy ? '留空则保留原链接' : '粘贴 https:// 开头的订阅地址','url');
     const name = field('名称（可选）',draft.name??old?.name??'','留空自动使用域名');
-    const xml = field('XMLTV 节目表链接',draft.guide||'',old?.custom?'留空保留原地址':'留空自动识别','url');
+    const xml = field('XMLTV 节目表链接', initGuide, '留空自动识别','url');
     const http = toggle('允许未加密的 HTTP 视频流',draft.http??old?.http);
     const reset = toggle('恢复自动识别节目表',draft.resetGuide);
     const mainList = list(link.label, name.label);
@@ -528,7 +524,8 @@ function form(proxy,old=null,draft={},backFn=null) {
         adv.append(list(...advItems));
         nodes.push(adv);
     }
-    nodes.push(foot(old ? '为保护凭证安全，原有链接不会回传显示，仅填写需要修改的项目即可。'
+    nodes.push(foot(old && proxy
+        ? '为保护代理凭证，原有链接不会回传显示，留空即保留原地址。'
         : '订阅链接可能包含个人账号凭证，请只添加可信来源。'));
 
     const submit = () => {

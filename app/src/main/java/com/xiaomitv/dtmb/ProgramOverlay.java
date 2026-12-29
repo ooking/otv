@@ -1,11 +1,9 @@
 package com.xiaomitv.dtmb;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.res.ColorStateList;
 import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.view.Gravity;
 import android.view.View;
@@ -18,19 +16,28 @@ import com.xiaomitv.dtmb.TvListings.Channel;
 import com.xiaomitv.dtmb.TvListings.Program;
 
 import java.text.DateFormat;
+import java.text.SimpleDateFormat;
 import java.util.Date;
 
+/**
+ * tvOS 风格播放器顶部信息 HUD：
+ * 采用无边界顶部柔和暗角渐变，悬浮展示大号台号、节目进度、LIVE 呼吸点与规格胶囊。
+ */
 final class ProgramOverlay extends LinearLayout {
     private final Activity activity;
     private final Handler handler;
     private final TvStyle style;
     private final DateFormat time;
+    private final SimpleDateFormat clockFormat;
     private final ProgramReminders reminders;
     private final TextView channelBadge;
     private final TextView title;
+    private final TextView liveBadge;
     private final TextView metadata;
     private final ProgressBar progress;
+    private final TextView nextView;
     private final TextView badges;
+    private final TextView clockChip;
     private final TextView synopsis;
     private final TextView footer;
     private final Runnable dismiss = this::close;
@@ -46,86 +53,105 @@ final class ProgramOverlay extends LinearLayout {
         this.style = style;
         this.reminders = reminders;
         time = android.text.format.DateFormat.getTimeFormat(activity);
+        clockFormat = new SimpleDateFormat("HH:mm", AppLanguage.activeLocale(activity));
+
         setOrientation(HORIZONTAL);
-        setGravity(Gravity.CENTER_VERTICAL);
-        setPadding(style.dp(24), style.dp(16), style.dp(24), style.dp(16));
-        setBackground(topGlassSurface());
+        setGravity(Gravity.TOP);
+        setPadding(style.insetX(), style.insetY(), style.insetX(), style.dp(34));
+        setBackground(style.topScrim());
         setVisibility(GONE);
 
-        // 1. 左侧：台标/频道号高对比度徽章 (图 2 风格)
-        channelBadge = style.text(18, 0xff000000, true);
-        channelBadge.setBackground(style.surface(0xffffffff, 6, Color.TRANSPARENT));
-        channelBadge.setPadding(style.dp(10), style.dp(4), style.dp(10), style.dp(4));
-        channelBadge.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(-2, -2);
+        // 1. 左侧：tvOS 白底圆角大台号徽章
+        channelBadge = TvComponents.channelNumberBadge(activity, style, true);
+        LayoutParams badgeParams = new LayoutParams(-2, -2);
         badgeParams.rightMargin = style.dp(16);
+        badgeParams.topMargin = style.dp(2);
         addView(channelBadge, badgeParams);
 
-        // 2. 中间：节目大标题、副标题与进度条
+        // 2. 中间：节目大标题 + LIVE 徽章 + 时间进度行 + 简介
         LinearLayout body = new LinearLayout(activity);
         body.setOrientation(VERTICAL);
-        addView(body, new LinearLayout.LayoutParams(0, -2, 1));
+        addView(body, new LayoutParams(0, -2, 1f));
+
+        LinearLayout titleRow = new LinearLayout(activity);
+        titleRow.setOrientation(HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        body.addView(titleRow);
 
         title = style.text(24, TvStyle.TEXT, true);
         style.trim(title, 1);
-        body.addView(title);
+        titleRow.addView(title, new LayoutParams(-2, -2));
+
+        liveBadge = TvComponents.liveBadge(activity, style, "LIVE", false);
+        LayoutParams liveLp = new LayoutParams(-2, -2);
+        liveLp.leftMargin = style.dp(10);
+        titleRow.addView(liveBadge, liveLp);
 
         LinearLayout meta = new LinearLayout(activity);
         meta.setOrientation(HORIZONTAL);
         meta.setGravity(Gravity.CENTER_VERTICAL);
-        meta.setPadding(0, style.dp(4), 0, 0);
+        meta.setPadding(0, style.dp(6), 0, 0);
         body.addView(meta);
 
-        metadata = style.text(14, TvStyle.MUTED, true);
+        metadata = style.text(14, 0xe0ffffff, true);
         style.trim(metadata, 1);
-        meta.addView(metadata, new LinearLayout.LayoutParams(-2, -2));
+        meta.addView(metadata, new LayoutParams(-2, -2));
 
-        progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
-        progress.setMax(1000);
-        progress.setProgressTintList(ColorStateList.valueOf(0xff3b82f6)); // 蓝色进度条
-        progress.setProgressBackgroundTintList(ColorStateList.valueOf(0x33ffffff));
-        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(style.dp(96), style.dp(4));
+        progress = TvComponents.progressBar(activity, style, 4, false);
+        LayoutParams progressParams = new LayoutParams(style.dp(108), style.dp(4));
         progressParams.leftMargin = style.dp(14);
         meta.addView(progress, progressParams);
 
-        badges = style.text(12, 0xffffffff, true);
-        style.trim(badges, 1);
-        badges.setPadding(style.dp(6), style.dp(2), style.dp(6), style.dp(2));
-        badges.setBackground(style.surface(TvStyle.PILL_DEFAULT, 6, 0x44ffffff));
-        LinearLayout.LayoutParams badgesParam = new LinearLayout.LayoutParams(-2, -2);
-        badgesParam.leftMargin = style.dp(10);
-        meta.addView(badges, badgesParam);
+        nextView = style.text(13, TvStyle.MUTED, false);
+        style.trim(nextView, 1);
+        LayoutParams nextLp = new LayoutParams(-2, -2);
+        nextLp.leftMargin = style.dp(14);
+        meta.addView(nextView, nextLp);
 
-        synopsis = style.text(14, 0xffa0a4b5, false);
+        synopsis = style.text(13, 0xb8dde3f2, false);
         synopsis.setPadding(0, style.dp(6), 0, 0);
         style.trim(synopsis, 2);
         body.addView(synopsis);
 
-        footer = style.text(13, TvStyle.MUTED, true);
+        footer = style.text(12, TvStyle.MUTED, false);
         footer.setPadding(0, style.dp(4), 0, 0);
         style.trim(footer, 1);
         body.addView(footer);
-    }
 
-    private GradientDrawable topGlassSurface() {
-        GradientDrawable drawable = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xf5161820, 0xeb101115});
-        drawable.setCornerRadii(new float[]{
-                0, 0,
-                0, 0,
-                style.dp(20), style.dp(20),
-                style.dp(20), style.dp(20)
-        });
-        drawable.setStroke(style.dp(1), 0x33ffffff);
-        return drawable;
+        // 3. 右侧：tvOS 毛玻璃规格胶囊 + 实时时钟胶囊
+        LinearLayout rightChips = new LinearLayout(activity);
+        rightChips.setOrientation(HORIZONTAL);
+        rightChips.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        LayoutParams rightLp = new LayoutParams(-2, -2);
+        rightLp.leftMargin = style.dp(16);
+        rightLp.topMargin = style.dp(4);
+        addView(rightChips, rightLp);
+
+        badges = TvComponents.glassChip(activity, style, "");
+        rightChips.addView(badges);
+
+        clockChip = TvComponents.glassChip(activity, style, "");
+        LayoutParams clockLp = new LayoutParams(-2, -2);
+        clockLp.leftMargin = style.dp(8);
+        rightChips.addView(clockChip, clockLp);
     }
 
     void show(Channel channel, Program program, Program next, String labels,
               boolean temporary, boolean switching) {
         this.temporary = temporary;
         this.switching = switching;
+        boolean wasHidden = getVisibility() != VISIBLE;
         update(channel, program, next, labels);
         setVisibility(VISIBLE);
+        if (wasHidden && ValueAnimator.areAnimatorsEnabled()) {
+            animate().cancel();
+            setAlpha(0f);
+            setTranslationY(-style.dp(12));
+            animate().alpha(1f).translationY(0f).setDuration(200).start();
+        } else {
+            setAlpha(1f);
+            setTranslationY(0f);
+        }
         renewTimeout();
     }
 
@@ -139,29 +165,34 @@ final class ProgramOverlay extends LinearLayout {
         channelBadge.setText(numberStr);
 
         title.setText(program == null ? channel.name() : program.title());
+        liveBadge.setVisibility(switching ? GONE : VISIBLE);
         metadata.setText(program == null ? channel.name()
-                : channel.name() + "   " + time.format(new Date(program.start()))
-                + " ~ " + time.format(new Date(program.end())));
+                : channel.name() + "  ·  " + time.format(new Date(program.start()))
+                + " – " + time.format(new Date(program.end())));
 
         progress.setVisibility(program == null ? GONE : VISIBLE);
-        if (program != null) {
+        if (program != null && program.end() > program.start()) {
             long elapsed = System.currentTimeMillis() - program.start();
             progress.setProgress((int) Math.max(0, Math.min(1000,
                     elapsed * 1000.0 / (program.end() - program.start()))));
         }
 
+        String nextLabel = next == null ? "" : activity.getString(R.string.overlay_next_program, next.title());
+        nextView.setText(nextLabel);
+        nextView.setVisibility(nextLabel.isEmpty() ? GONE : VISIBLE);
+
         badges.setText(labels);
         badges.setVisibility(labels.isEmpty() ? GONE : VISIBLE);
+        clockChip.setText(clockFormat.format(new Date()));
 
         String description = program == null ? "" : program.description();
         synopsis.setText(description);
         synopsis.setVisibility(description.isEmpty() ? GONE : VISIBLE);
 
-        String nextLabel = next == null ? "" : activity.getString(R.string.overlay_next_program, next.title());
         String action = switching ? activity.getString(R.string.overlay_tuning)
                 : description.isEmpty() ? "" : activity.getString(R.string.overlay_more_info);
-        footer.setText(nextLabel.isEmpty() || action.isEmpty() ? action + nextLabel : action + "   |   " + nextLabel);
-        footer.setVisibility(footer.length() == 0 ? GONE : VISIBLE);
+        footer.setText(action);
+        footer.setVisibility(action.isEmpty() ? GONE : VISIBLE);
     }
 
     void openDetails() {
@@ -178,35 +209,34 @@ final class ProgramOverlay extends LinearLayout {
         String startDay = date.format(start);
         String endDay = date.format(end);
         String when = startDay + "  " + time.format(start) + " ~ "
-                + (endDay.equals(startDay) ? "" : endDay + "  ") + time.format(end);
+                + (startDay.equals(endDay) ? time.format(end) : endDay + "  " + time.format(end));
+        StringBuilder bodyText = new StringBuilder(channel.label()).append('\n').append(when);
+        if (!program.description().isEmpty()) bodyText.append("\n\n").append(program.description());
         ScrollView scroll = new ScrollView(activity);
-        scroll.setFocusable(true);
-        TextView content = style.text(18, TvStyle.TEXT, false);
-        int spacing = style.dp(24);
-        content.setPadding(spacing, style.dp(12), spacing, style.dp(16));
-        String description = program.description();
-        content.setText(channel.label() + "\n" + when
-                + (description.isEmpty() ? "" : "\n\n" + description));
+        TextView content = style.text(17, TvStyle.TEXT, false);
+        content.setLineSpacing(style.dp(4), 1f);
+        content.setPadding(style.dp(24), style.dp(16), style.dp(24), style.dp(16));
+        content.setText(bodyText.toString());
         scroll.addView(content);
-        AlertDialog.Builder builder = new AlertDialog.Builder(activity).setTitle(program.title()).setView(scroll)
-                .setNegativeButton(R.string.action_back, null).setOnDismissListener(dialog -> renewTimeout());
+        AlertDialog.Builder dialog = new AlertDialog.Builder(activity).setTitle(program.title()).setView(scroll)
+                .setNegativeButton(R.string.action_back, null)
+                .setOnDismissListener(d -> renewTimeout());
         if (program.start() > System.currentTimeMillis()) {
             boolean enabled = reminders.contains(channel, program);
-            builder.setPositiveButton(enabled ? R.string.reminder_cancel : R.string.reminder_add,
-                    (dialog, which) -> reminders.set(channel, program, !enabled));
+            dialog.setPositiveButton(enabled ? R.string.reminder_cancel : R.string.reminder_add,
+                    (view, which) -> reminders.set(channel, program, !enabled));
         }
-        builder.show();
+        dialog.show();
     }
 
     void close() {
         handler.removeCallbacks(dismiss);
+        animate().cancel();
         setVisibility(GONE);
-        channel = null;
-        program = null;
     }
 
     private void renewTimeout() {
         handler.removeCallbacks(dismiss);
-        if (temporary && !switching && getVisibility() == VISIBLE) handler.postDelayed(dismiss, 3_500);
+        if (temporary && !switching) handler.postDelayed(dismiss, 5500);
     }
 }

@@ -83,7 +83,15 @@
     <string name="ip_pair_hint_connected">Please configure this on your phone. A paired phone can open %1$s directly (or from its Home Screen shortcut), or scan to jump to this page (pairing code %2$s replaces the previous phone).</string>
     <string name="option_more">More settings</string>
     <string name="exit_question">Exit OTV?</string>
+    <string name="exit_press_again">Press Back again to exit OTV</string>
     <string name="exit_app">Exit</string>
+    <string name="options_phone_footer">Manage subscriptions, proxy &amp; sorting on your phone</string>
+    <string name="phone_qr_caption">Scan with phone to open</string>
+    <string name="phone_browser_url_label">Or open this URL in phone browser</string>
+    <string name="phone_pair_code_label">6-digit code (valid 3 min)</string>
+    <string name="phone_pair_sub_new">Scan the QR code or open the URL below in your phone browser and enter the code.</string>
+    <string name="phone_pair_sub_connected">Your paired phone can open the URL directly, or scan to jump to this page (a new device replaces the previous one).</string>
+    <string name="phone_desktop_tip">Tip: Use "Add to Home Screen" in your browser menu for quick access (LAN HTTP only supports shortcuts, not app installation).</string>
     <string name="ip_latency">Node latency</string>
     <string name="ip_latency_all">Test all nodes</string>
     <string name="ip_latency_hint">HTTPS 204 · www.gstatic.com · Fastest first</string>

@@ -51,7 +51,7 @@
     <string name="option_favorite_remove">取消收藏当前频道</string>
     <string name="option_hide_channel">隐藏当前频道</string>
     <string name="option_unhide_channel">恢复当前频道显示</string>
-    <string name="option_channel_manager">频道管理（排序与隐藏）</string>
+    <string name="option_channel_manager">频道管理</string>
     <string name="option_grant_listings_permission">授予电视节目权限</string>
     <string name="option_open_app_settings">打开应用权限设置</string>
     <string name="option_xiaomi_scan">前往电视搜台</string>

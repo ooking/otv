@@ -83,7 +83,15 @@
     <string name="ip_pair_error">无法启动手机管理服务，请检查电视局域网连接</string>
     <string name="option_more">更多设置</string>
     <string name="exit_question">确定退出 OTV 吗？</string>
+    <string name="exit_press_again">再按一次返回键退出 OTV</string>
     <string name="exit_app">退出</string>
+    <string name="options_phone_footer">订阅、代理与频道排序请在手机端完成</string>
+    <string name="phone_qr_caption">手机扫码直达该页面</string>
+    <string name="phone_browser_url_label">或手机浏览器直接输入网址</string>
+    <string name="phone_pair_code_label">6 位配对码（3 分钟有效）</string>
+    <string name="phone_pair_sub_new">请使用手机扫码或在浏览器输入下方网址与配对码进行配置。</string>
+    <string name="phone_pair_sub_connected">已配对手机可直接用浏览器打开下方网址，或扫码直达此页（新设备将替换原手机）。</string>
+    <string name="phone_desktop_tip">小贴士：可在手机浏览器菜单选择「添加到主屏幕」创建桌面快捷方式（局域网 HTTP 仅支持添加快捷方式，无需安装）。</string>
     <string name="ip_latency">节点延时测试</string>
     <string name="ip_latency_all">测试全部节点</string>
     <string name="ip_latency_hint">HTTPS 204 · www.gstatic.com · 按延时从低到高排列</string>
