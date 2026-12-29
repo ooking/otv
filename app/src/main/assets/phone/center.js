@@ -326,9 +326,49 @@ function sourceForm(source=null,local=false,backFn=null) {
     else show(titleText,local?'导入':'保存',submit,...parts);
 }
 
+const themePresets = [
+    {key:'obsidian', name:'高级黑', bg:'#14161c', accent:'#38bdf8'},
+    {key:'midnight', name:'午夜蓝', bg:'#152036', accent:'#60a5fa'},
+    {key:'amber', name:'琥珀金', bg:'#211a15', accent:'#f59e0b'},
+    {key:'emerald', name:'翡翠绿', bg:'#132420', accent:'#34d399'}
+];
+const alphaPresets = {100:'实色 100%', 95:'微透 95%', 85:'半透 85%', 72:'通透 72%'};
+const radiusPresets = {8:'利落', 16:'标准', 24:'圆润', 30:'大圆角'};
+
 function settingsPage() {
     const o=state.options, startup=state.channels.find(c=>c.id===o.startup&&!c.hidden);
     const pref=(key,value)=>save('preference',{key,value:String(value)});
+    const quickPref=(key,value,tip)=>quickSave('preference',{key,value:String(value)},tip);
+
+    // 电视外观与风格设置卡片（主题色 / 窗口透明度 / 圆角大小，实时同步电视）
+    const styleCard = el('div','theme-card');
+    const swatchWrap = el('div');
+    swatchWrap.append(el('div','theme-label','主题色'));
+    const swatches = el('div','theme-swatches');
+    for (const p of themePresets) {
+        const active = (o.theme || 'obsidian') === p.key;
+        const btn = el('button','swatch' + (active ? ' active' : ''));
+        btn.type = 'button';
+        const dot = el('span','swatch-dot');
+        dot.style.background = p.bg;
+        dot.style.setProperty('--accent', p.accent);
+        btn.append(dot, el('span','swatch-name',p.name));
+        if (active) btn.append(el('span','swatch-check','✓'));
+        btn.onclick = () => { if (!active) quickPref('theme', p.key, '已切换主题：' + p.name); };
+        swatches.append(btn);
+    }
+    swatchWrap.append(swatches);
+
+    const alphaWrap = el('div');
+    alphaWrap.append(el('div','theme-label','窗口透明度'),
+        segments(alphaPresets, String(o.alpha ?? 95), v => quickPref('alpha', v, '已调整窗口透明度')));
+
+    const radiusWrap = el('div');
+    radiusWrap.append(el('div','theme-label','圆角大小'),
+        segments(radiusPresets, String(o.radius ?? 24), v => quickPref('radius', v, '已调整圆角大小')));
+
+    styleCard.append(swatchWrap, alphaWrap, radiusWrap);
+
     const display=[picker('直播时钟',clockNames,o.clock,v=>pref('clock',v)),
         picker('电视语言',{'':'跟随系统','zh-Hans':'简体中文','zh-Hant':'繁體中文',en:'English'},o.language,value=>{
             if (value===o.language) return;
@@ -343,6 +383,9 @@ function settingsPage() {
         row('上次播放的频道',null,()=>pref('startup','-1'),!startup?'✓':''),
         row('指定频道',null,()=>selectChannel('选择启动频道',o.startup,id=>pref('startup',id),false,openStartup),startup?.name)));
     content.append(
+        title('外观与风格'),
+        styleCard,
+        foot('修改后电视端控制中心、卡片与节目表即时生效，无需重启。'),
         title('电视与播放'),
         list(
             row('启动频道',null,openStartup,startup?.name||'上次播放的频道'),

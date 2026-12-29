@@ -63,13 +63,17 @@ final class TvScreen {
         }
     }
 
-    record Option(String label, int iconRes, String summary, boolean dividerBefore, Runnable action) {
+    record Option(String label, int iconRes, String summary, boolean dividerBefore, int accentColor, Runnable action) {
         Option(String label, int iconRes, Runnable action) {
-            this(label, iconRes, "", false, action);
+            this(label, iconRes, "", false, 0, action);
         }
 
         Option(String label, int iconRes, String summary, Runnable action) {
-            this(label, iconRes, summary, false, action);
+            this(label, iconRes, summary, false, 0, action);
+        }
+
+        Option(String label, int iconRes, String summary, boolean dividerBefore, Runnable action) {
+            this(label, iconRes, summary, dividerBefore, 0, action);
         }
     }
 
@@ -170,7 +174,7 @@ final class TvScreen {
         digitOverlay.setFontFeatureSettings("tnum");
         digitOverlay.setPadding(style.dp(24), style.dp(10), style.dp(24), style.dp(10));
         digitOverlay.setGravity(Gravity.CENTER);
-        digitOverlay.setBackground(style.tvOsGlass(18));
+        digitOverlay.setBackground(style.glassSurface());
         FrameLayout.LayoutParams digitLp = inset(new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
         digitLp.topMargin += style.dp(44);
         root.addView(digitOverlay, digitLp);
@@ -190,7 +194,7 @@ final class TvScreen {
 
         options = new LinearLayout(activity);
         options.setOrientation(LinearLayout.VERTICAL);
-        options.setBackground(style.tvOsGlass(24));
+        options.setBackground(style.glassSurface());
         options.setClipChildren(true);
         options.setClipToPadding(true);
         options.setPadding(style.dp(20), style.dp(20), style.dp(20), style.dp(16));
@@ -394,17 +398,23 @@ final class TvScreen {
                 tile.setClickable(true);
                 tile.setMinimumHeight(style.dp(76));
                 tile.setPadding(style.dp(13), style.dp(11), style.dp(13), style.dp(11));
-                style.focusSurface(tile);
+                boolean accented = opt.accentColor() != 0;
+                if (accented) style.activeTileSurface(tile, opt.accentColor());
+                else style.focusSurface(tile);
 
                 ImageView icon = new ImageView(activity);
                 icon.setImageResource(opt.iconRes());
-                icon.setImageTintList(style.focusText(TvStyle.TEXT));
+                icon.setImageTintList(accented
+                        ? style.highlightText(opt.accentColor(), 0xffb45309)
+                        : style.focusText(TvStyle.TEXT));
                 icon.setDuplicateParentStateEnabled(true);
                 tile.addView(icon, new LinearLayout.LayoutParams(style.dp(18), style.dp(18)));
 
-                TextView label = style.text(13, TvStyle.TEXT, true);
+                TextView label = style.text(13, accented ? opt.accentColor() : TvStyle.TEXT, true);
                 label.setText(opt.label());
-                label.setTextColor(style.focusText(TvStyle.TEXT));
+                label.setTextColor(accented
+                        ? style.highlightText(opt.accentColor(), TvStyle.FOCUS_TEXT)
+                        : style.focusText(TvStyle.TEXT));
                 label.setDuplicateParentStateEnabled(true);
                 label.setPadding(0, style.dp(6), 0, 0);
                 style.trim(label, 1);
@@ -556,6 +566,22 @@ final class TvScreen {
 
     void clearChannelDigits() {
         digitOverlay.setVisibility(View.GONE);
+    }
+
+    /** 主题色、窗口透明度或圆角变更后，实时刷新全界面材质 */
+    void applyTheme() {
+        style.reloadTheme();
+        options.setBackground(style.glassSurface());
+        status.setBackground(style.chipSurface());
+        digitOverlay.setBackground(style.glassSurface());
+        banner.applyTheme();
+        sidebar.applyTheme();
+        guide.applyTheme();
+        if (!allOptionItems.isEmpty()) {
+            updateOptions(allOptionItems);
+            // 强制重建 ListView 可见行以立即刷新圆角大小
+            optionsList.setAdapter(optionRows);
+        }
     }
 
     void finish() {

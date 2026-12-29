@@ -67,8 +67,10 @@ final class PhoneCenter {
     }
 
     JSONObject options() throws Exception {
+        TvTheme theme = screen.style.theme();
         return new JSONObject().put("revision",activity.channelRevision())
                 .put("clock",screen.clock.position()).put("language",AppLanguage.savedTag(activity))
+                .put("theme",theme.palette.key).put("alpha",theme.opacity.percent).put("radius",theme.corner.key)
                 .put("xiaomi",broadcast.supportsXiaomiAudio()).put("compat",broadcast.xiaomiAudioEnabled())
                 .put("version",AppVersion.badgeText(activity)).put("android",Build.VERSION.RELEASE)
                 .put("startup",Long.toString(prefs.getLong("startup_channel",-1)))
@@ -170,6 +172,7 @@ final class PhoneCenter {
 
     void applyRestoredPreferences() {
         screen.clock.set(prefs.getInt("clock_position",0));
+        screen.applyTheme();
         if (broadcast.supportsXiaomiAudio()) broadcast.setXiaomiAudioEnabled(prefs.getBoolean("xiaomi_audio",true));
         internet.applyPreferences();
     }
@@ -177,6 +180,35 @@ final class PhoneCenter {
     private void preference(String key,String value) {
         switch (key) {
             case "clock" -> screen.clock.set(Integer.parseInt(value));
+            case "theme" -> {
+                TvTheme.Palette matched = null;
+                for (TvTheme.Palette p : TvTheme.Palette.values()) {
+                    if (p.key.equals(value)) { matched = p; break; }
+                }
+                if (matched == null) throw new IllegalArgumentException();
+                TvTheme.savePalette(prefs, matched);
+                screen.applyTheme();
+            }
+            case "alpha" -> {
+                int percent = Integer.parseInt(value);
+                TvTheme.Opacity matched = null;
+                for (TvTheme.Opacity o : TvTheme.Opacity.values()) {
+                    if (o.percent == percent) { matched = o; break; }
+                }
+                if (matched == null) throw new IllegalArgumentException();
+                TvTheme.saveOpacity(prefs, matched);
+                screen.applyTheme();
+            }
+            case "radius" -> {
+                int radius = Integer.parseInt(value);
+                TvTheme.Corner matched = null;
+                for (TvTheme.Corner c : TvTheme.Corner.values()) {
+                    if (c.key == radius) { matched = c; break; }
+                }
+                if (matched == null) throw new IllegalArgumentException();
+                TvTheme.saveCorner(prefs, matched);
+                screen.applyTheme();
+            }
             case "startup" -> prefs.edit().putLong("startup_channel",
                     "-1".equals(value) ? -1 : find(visible.get(),value).id()).apply();
             case "compat" -> {

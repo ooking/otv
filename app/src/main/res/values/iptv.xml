@@ -98,4 +98,21 @@
     <string name="ip_latency_dns">DNS or restricted address</string>
     <string name="ip_latency_tls">TLS or certificate failure</string>
     <string name="ip_latency_config">Unsupported node configuration</string>
+    <string name="option_appearance">Appearance &amp; Theme</string>
+    <string name="option_theme_color">Theme color</string>
+    <string name="option_window_opacity">Window opacity</string>
+    <string name="option_corner_radius">Corner radius</string>
+    <string name="theme_obsidian">Obsidian Black</string>
+    <string name="theme_midnight">Midnight Blue</string>
+    <string name="theme_amber">Amber Gold</string>
+    <string name="theme_emerald">Emerald Green</string>
+    <string name="opacity_solid">Solid · 100%</string>
+    <string name="opacity_subtle">Subtle · 95%</string>
+    <string name="opacity_medium">Balanced · 85%</string>
+    <string name="opacity_glass">Translucent · 72%</string>
+    <string name="radius_sharp">Crisp · 8dp</string>
+    <string name="radius_standard">Standard · 16dp</string>
+    <string name="radius_rounded">Rounded · 24dp</string>
+    <string name="radius_large">Extra · 30dp</string>
+    <string name="browse_count">%1$d channels · Back to close</string>
 </resources>

@@ -98,4 +98,21 @@
     <string name="ip_latency_dns">域名解析失败或地址受限</string>
     <string name="ip_latency_tls">TLS 或证书校验失败</string>
     <string name="ip_latency_config">节点配置不兼容</string>
+    <string name="option_appearance">外观与主题</string>
+    <string name="option_theme_color">主题色</string>
+    <string name="option_window_opacity">窗口透明度</string>
+    <string name="option_corner_radius">圆角大小</string>
+    <string name="theme_obsidian">高级黑</string>
+    <string name="theme_midnight">午夜蓝</string>
+    <string name="theme_amber">琥珀金</string>
+    <string name="theme_emerald">翡翠绿</string>
+    <string name="opacity_solid">实色 · 100%</string>
+    <string name="opacity_subtle">微透 · 95%</string>
+    <string name="opacity_medium">半透 · 85%</string>
+    <string name="opacity_glass">通透 · 72%</string>
+    <string name="radius_sharp">利落 · 8dp</string>
+    <string name="radius_standard">标准 · 16dp</string>
+    <string name="radius_rounded">圆润 · 24dp</string>
+    <string name="radius_large">大圆角 · 30dp</string>
+    <string name="browse_count">共 %1$d 个频道 · 返回键关闭</string>
 </resources>

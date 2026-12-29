@@ -1,8 +1,8 @@
 package com.xiaomitv.dtmb;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -144,6 +144,7 @@ final class ChannelBrowser {
 
     void groups(List<Channel> channels) {
         lastChannels = channels;
+        style.reloadTheme();
         if (!hasIptv) { select(favorites() ? "all" : "favorites"); return; }
         List<TvComponents.ChoiceSheet.Option> options = new ArrayList<>();
         options.add(groupOption("all", context.getString(R.string.sidebar_filter_all)));
@@ -196,68 +197,182 @@ final class ChannelBrowser {
         else refresh.run();
     }
 
-    void browse(List<Channel> all, Consumer<Channel> select) {
+    void browse(List<Channel> all, long playingId, ChannelPreviews previews, Consumer<Channel> select) {
+        style.reloadTheme();
         Dialog dialog = new Dialog(context, android.R.style.Theme_Material_NoActionBar_Fullscreen);
         LinearLayout root = new LinearLayout(context);
-        root.setBackgroundColor(TvStyle.BG_DARK);
-        root.setPadding(style.insetX(),style.insetY(),style.insetX(),style.insetY());
+        root.setBackground(style.epgBackdrop());
+        root.setPadding(style.insetX(), style.dp(18), style.insetX(), style.dp(16));
         root.setOrientation(LinearLayout.VERTICAL);
+
+        // 顶部栏：圆角搜索框 + 频道计数胶囊
+        LinearLayout topBar = new LinearLayout(context);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(-1, -2);
+        topLp.bottomMargin = style.dp(14);
+
         EditText search = new EditText(context);
         search.setSingleLine();
         search.setHint(R.string.ip_search);
+        search.setTextSize(15);
         search.setTextColor(TvStyle.TEXT);
         search.setHintTextColor(TvStyle.MUTED);
-        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-1,-2);
-        searchLp.bottomMargin = style.dp(10);
-        root.addView(search, searchLp);
+        search.setPadding(style.dp(16), style.dp(10), style.dp(16), style.dp(10));
+        search.setBackground(style.surface(0x1effffff, style.itemRadius(), 0x33ffffff));
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        searchLp.rightMargin = style.dp(14);
+        topBar.addView(search, searchLp);
+
+        TextView countChip = TvComponents.glassChip(context, style,
+                context.getString(R.string.browse_count, all.size()));
+        topBar.addView(countChip);
+        root.addView(topBar, topLp);
+
+        // 下方 tvOS 全屏频道墙（带左上台徽 + 右上台号/直播点 + 清晰双行名称 + 过滤脏分组）
         GridView grid = new GridView(context);
-        // 根据不同电视的实际可用宽度自适应网格列数，避免 720p 或高 DPI 盒子拥挤截断
         int widthDp = context.getResources().getConfiguration().screenWidthDp;
-        grid.setNumColumns(Math.max(2, Math.min(5, widthDp / 220)));
-        grid.setVerticalSpacing(style.dp(8));
-        grid.setHorizontalSpacing(style.dp(8));
+        grid.setNumColumns(Math.max(3, Math.min(5, widthDp / 210)));
+        grid.setVerticalSpacing(style.dp(10));
+        grid.setHorizontalSpacing(style.dp(10));
+        grid.setPadding(style.dp(4), style.dp(4), style.dp(4), style.dp(8));
+        grid.setClipToPadding(false);
         grid.setSelector(android.R.color.transparent);
         grid.setDrawSelectorOnTop(false);
+
         List<Channel> shown = new ArrayList<>(all);
-        ArrayAdapter<Channel> adapter = new ArrayAdapter<>(context,android.R.layout.simple_list_item_1,shown) {
+        ArrayAdapter<Channel> adapter = new ArrayAdapter<>(context, 0, shown) {
             @Override public View getView(int pos, View recycled, ViewGroup parent) {
-                TextView cell;
-                if (recycled instanceof TextView t) {
-                    cell = t;
-                } else {
-                    cell = style.text(15, TvStyle.TEXT, true);
-                    cell.setGravity(Gravity.CENTER);
-                    cell.setHeight(style.dp(82));
-                    cell.setMaxLines(3);
-                    cell.setPadding(style.dp(10), style.dp(8), style.dp(10), style.dp(8));
-                    cell.setTextColor(style.focusText(TvStyle.TEXT));
-                    style.focusSurface(cell);
-                }
-                Channel c = getItem(pos);
-                cell.setText(c.label() + "\n" + (c.iptv() ? "IPTV · " + c.group() : "TV"));
+                BrowseCell cell = recycled instanceof BrowseCell existing ? existing : new BrowseCell(context, style);
+                cell.bind(getItem(pos), playingId, previews);
                 return cell;
             }
         };
         grid.setAdapter(adapter);
-        grid.setOnItemClickListener((parent,v,i,id) -> {
+        grid.setOnItemClickListener((parent, v, i, id) -> {
             dialog.dismiss();
             if (!group.equals("all")) reset();
             select.accept(shown.get(i));
         });
         search.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s,int a,int b,int c) {}
-            @Override public void onTextChanged(CharSequence s,int a,int b,int c) {}
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void afterTextChanged(Editable text) {
                 String q = text.toString().trim().toLowerCase(Locale.ROOT);
                 shown.clear();
-                for (Channel c : all) if ((c.label()+" "+c.group()+" "+c.alias()).toLowerCase(Locale.ROOT)
-                        .contains(q)) shown.add(c);
+                for (Channel c : all) {
+                    if ((c.label() + " " + c.group() + " " + c.alias()).toLowerCase(Locale.ROOT).contains(q)) {
+                        shown.add(c);
+                    }
+                }
+                countChip.setText(context.getString(R.string.browse_count, shown.size()));
                 adapter.notifyDataSetChanged();
             }
         });
-        root.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
+        root.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1f));
         dialog.setContentView(root);
         dialog.show();
-        grid.requestFocus();
+
+        // 打开时自动聚焦到当前正在播放的频道
+        int playingIdx = 0;
+        for (int i = 0; i < shown.size(); i++) {
+            if (shown.get(i).id() == playingId) { playingIdx = i; break; }
+        }
+        int targetIdx = playingIdx;
+        grid.post(() -> {
+            grid.requestFocus();
+            grid.setSelection(targetIdx);
+        });
+    }
+
+    /** 浏览墙频道卡片（左上台徽 + 右上序号与直播点 + 清晰名称 + 来源/分组） */
+    private static final class BrowseCell extends LinearLayout {
+        private final TvStyle style;
+        private final android.widget.ImageView logoView;
+        private final TextView sourceBadge;
+        private final TextView liveDot;
+        private final TextView numView;
+        private final TextView nameView;
+        private final TextView metaView;
+
+        BrowseCell(Context context, TvStyle style) {
+            super(context);
+            this.style = style;
+            setOrientation(VERTICAL);
+            setMinimumHeight(style.dp(100));
+            setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10));
+            style.listRowSurface(this);
+
+            LinearLayout topRow = new LinearLayout(context);
+            topRow.setOrientation(HORIZONTAL);
+            topRow.setGravity(Gravity.CENTER_VERTICAL);
+            topRow.setDuplicateParentStateEnabled(true);
+
+            logoView = new android.widget.ImageView(context);
+            logoView.setScaleType(android.widget.ImageView.ScaleType.FIT_START);
+            logoView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            topRow.addView(logoView, new LayoutParams(style.dp(50), style.dp(24)));
+
+            sourceBadge = style.text(10, TvStyle.MUTED, true);
+            sourceBadge.setTextColor(style.focusText(TvStyle.MUTED));
+            sourceBadge.setDuplicateParentStateEnabled(true);
+            topRow.addView(sourceBadge);
+
+            topRow.addView(new View(context), new LayoutParams(0, 1, 1f));
+
+            liveDot = style.text(10, TvStyle.LIVE_TEXT, true);
+            liveDot.setText("● LIVE");
+            liveDot.setTextColor(style.highlightText(TvStyle.LIVE_TEXT, TvStyle.LIVE_TEXT_ON_LIGHT));
+            liveDot.setDuplicateParentStateEnabled(true);
+            LayoutParams liveLp = new LayoutParams(-2, -2);
+            liveLp.rightMargin = style.dp(6);
+            topRow.addView(liveDot, liveLp);
+
+            numView = style.text(12, TvStyle.MUTED, true);
+            numView.setFontFeatureSettings("tnum");
+            numView.setTextColor(style.focusText(TvStyle.MUTED));
+            numView.setDuplicateParentStateEnabled(true);
+            topRow.addView(numView);
+            addView(topRow);
+
+            nameView = style.text(15, TvStyle.TEXT, true);
+            nameView.setTextColor(style.focusText(TvStyle.TEXT));
+            nameView.setDuplicateParentStateEnabled(true);
+            style.trim(nameView, 1);
+            LayoutParams nameLp = new LayoutParams(-1, -2);
+            nameLp.topMargin = style.dp(10);
+            addView(nameView, nameLp);
+
+            metaView = style.text(11, TvStyle.MUTED, false);
+            metaView.setTextColor(style.focusText(TvStyle.MUTED));
+            metaView.setDuplicateParentStateEnabled(true);
+            style.trim(metaView, 1);
+            LayoutParams metaLp = new LayoutParams(-1, -2);
+            metaLp.topMargin = style.dp(3);
+            addView(metaView, metaLp);
+        }
+
+        void bind(Channel c, long playingId, ChannelPreviews previews) {
+            boolean hasLogo = !c.logo().isEmpty() && !c.logo().startsWith("local:");
+            if (hasLogo) {
+                logoView.setVisibility(VISIBLE);
+                sourceBadge.setVisibility(GONE);
+                android.graphics.Bitmap bmp = previews.get(c);
+                if (bmp != null) logoView.setImageBitmap(bmp);
+                else {
+                    logoView.setImageDrawable(null);
+                    previews.loadLogo(c, logoView);
+                }
+            } else {
+                logoView.setVisibility(GONE);
+                sourceBadge.setVisibility(VISIBLE);
+                sourceBadge.setText(c.iptv() ? "IPTV" : "DTMB");
+            }
+            liveDot.setVisibility(c.id() == playingId ? VISIBLE : GONE);
+            numView.setText(c.number().isEmpty() ? String.valueOf(c.id()) : c.number());
+            nameView.setText(c.name());
+            String cleanGroup = TvTheme.cleanGroup(c.group());
+            metaView.setText(cleanGroup.isEmpty() ? (c.iptv() ? "IPTV" : "DTMB") : cleanGroup);
+        }
     }
 }

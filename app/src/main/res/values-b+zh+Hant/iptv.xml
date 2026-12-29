@@ -98,4 +98,21 @@
     <string name="ip_latency_dns">網域解析失敗或位址受限</string>
     <string name="ip_latency_tls">TLS 或憑證驗證失敗</string>
     <string name="ip_latency_config">節點設定不相容</string>
+    <string name="option_appearance">外觀與主題</string>
+    <string name="option_theme_color">主題色</string>
+    <string name="option_window_opacity">視窗透明度</string>
+    <string name="option_corner_radius">圓角大小</string>
+    <string name="theme_obsidian">高級黑</string>
+    <string name="theme_midnight">午夜藍</string>
+    <string name="theme_amber">琥珀金</string>
+    <string name="theme_emerald">翡翠綠</string>
+    <string name="opacity_solid">實色 · 100%</string>
+    <string name="opacity_subtle">微透 · 95%</string>
+    <string name="opacity_medium">半透 · 85%</string>
+    <string name="opacity_glass">通透 · 72%</string>
+    <string name="radius_sharp">俐落 · 8dp</string>
+    <string name="radius_standard">標準 · 16dp</string>
+    <string name="radius_rounded">圓潤 · 24dp</string>
+    <string name="radius_large">大圓角 · 30dp</string>
+    <string name="browse_count">共 %1$d 個頻道 · 返回鍵關閉</string>
 </resources>

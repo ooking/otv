@@ -29,7 +29,7 @@ import java.util.function.Consumer;
 final class TvComponents {
     private TvComponents() {}
 
-    /** 高可读深色圆角信息胶囊（用于时钟、分组、分辨率/线路标签、底部提示等） */
+    /** 高可读深色圆角信息胶囊（联动当前主题色与透明度） */
     static TextView glassChip(Context context, TvStyle style, String text) {
         TextView view = style.text(12, 0xf2ffffff, true);
         view.setText(text);
@@ -37,7 +37,7 @@ final class TvComponents {
         view.setSingleLine(true);
         style.trim(view, 1);
         view.setPadding(style.dp(12), style.dp(5), style.dp(12), style.dp(5));
-        view.setBackground(style.surface(0xe6171d2b, 99, 0x33ffffff));
+        view.setBackground(style.chipSurface());
         return view;
     }
 
@@ -57,11 +57,11 @@ final class TvComponents {
         return badge;
     }
 
-    /** tvOS 极细圆角进度条（复用于切台 HUD 与频道大卡片） */
+    /** tvOS 极细圆角进度条（联动主题强调色，复用于切台 HUD 与频道大卡片） */
     static ProgressBar progressBar(Context context, TvStyle style, int heightDp, boolean onLight) {
         ProgressBar bar = new ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
-        bar.setProgressTintList(ColorStateList.valueOf(onLight ? 0xff2563eb : TvStyle.ACCENT));
+        bar.setProgressTintList(ColorStateList.valueOf(onLight ? 0xff2563eb : style.accentColor()));
         bar.setProgressBackgroundTintList(ColorStateList.valueOf(onLight ? 0x22000000 : 0x33ffffff));
         return bar;
     }
@@ -114,7 +114,7 @@ final class TvComponents {
             // 严格裁剪，绝不让滚动项溢出覆盖右侧按钮
             view.setClipChildren(true);
             view.setClipToPadding(true);
-            view.setBackground(style.surface(0xe6171d2b, 99, 0x33ffffff));
+            view.setBackground(style.chipSurface());
             view.setPadding(style.dp(5), style.dp(4), style.dp(5), style.dp(4));
 
             track = new LinearLayout(context);
@@ -200,6 +200,11 @@ final class TvComponents {
             refreshStyles();
         }
 
+        void refreshTheme() {
+            view.setBackground(style.chipSurface());
+            refreshStyles();
+        }
+
         boolean focusActive() {
             for (int i = 0; i < items.size(); i++) {
                 if (items.get(i).key().equals(activeKey)) {
@@ -257,7 +262,7 @@ final class TvComponents {
         static Dialog show(Activity activity, TvStyle style, View content, int maxWidthDp) {
             Dialog dialog = new Dialog(activity);
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-            content.setBackground(style.tvOsGlass(26));
+            content.setBackground(style.glassSurface());
             dialog.setContentView(content);
             Window window = dialog.getWindow();
             if (window != null) {
@@ -292,7 +297,7 @@ final class TvComponents {
 
             LinearLayout card = new LinearLayout(activity);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackground(style.tvOsGlass(24));
+            card.setBackground(style.glassSurface());
             card.setPadding(style.dp(20), style.dp(20), style.dp(20), style.dp(18));
 
             TextView heading = style.text(19, TvStyle.TEXT, true);
@@ -355,9 +360,9 @@ final class TvComponents {
                 row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1f));
 
                 if (opt.checked()) {
-                    TextView check = style.text(16, TvStyle.ACCENT, true);
+                    TextView check = style.text(16, style.accentColor(), true);
                     check.setText("✓");
-                    check.setTextColor(style.focusText(TvStyle.ACCENT));
+                    check.setTextColor(style.focusText(style.accentColor()));
                     check.setDuplicateParentStateEnabled(true);
                     row.addView(check);
                     initialFocus = row;

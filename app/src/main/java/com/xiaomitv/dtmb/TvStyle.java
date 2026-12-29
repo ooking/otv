@@ -21,21 +21,19 @@ import android.widget.ListView;
 import android.widget.TextView;
 
 /**
- * 统一电视端视觉规范（tvOS 影院玻璃风）：
- * 柔和渐变遮罩、通透圆角毛玻璃、弹性聚焦缩放与高可读排版。
+ * 统一电视端视觉规范（tvOS 影院玻璃风），全面联动 TvTheme（主题色 / 窗口透明度 / 圆角大小）。
  */
 final class TvStyle {
-    static final int BG_DARK = 0xff090d16;
-    static final int GRAPHITE = 0xff111622;
-    static final int PANEL = 0xd9191e2a;
-    static final int GLASS_SURFACE = 0xcc1d2230;
-    static final int GLASS_STROKE = 0x2bffffff;
-    static final int TILE = 0xb8242a38;
+    static final int BG_DARK = 0xff0b0c10;
+    static final int GRAPHITE = 0xff111318;
+    static final int PANEL = 0xf216181f;
+    static final int GLASS_STROKE = 0x30ffffff;
+    static final int TILE = 0xb8242834;
     static final int TILE_BORDER = 0x24ffffff;
-    static final int GAP = 0xff141824;
+    static final int GAP = 0xff14161c;
     static final int EDGE = 0x30ffffff;
     static final int TEXT = 0xfff7f8fc;
-    static final int MUTED = 0xb3d8dfee;
+    static final int MUTED = 0xb8d8dfee;
     static final int FOCUS = 0xffffffff;
     static final int FOCUS_TEXT = 0xff0d111a;
     static final int ACCENT = 0xff38bdf8;
@@ -46,7 +44,7 @@ final class TvStyle {
     static final int LIVE_BG_ON_LIGHT = 0x1f059669;
     static final int LIVE_BORDER_ON_LIGHT = 0x55059669;
     static final int GOLD_GUIDE = 0xfffbbf24;
-    static final int PILL_DEFAULT = 0x8c232836;
+    static final int PILL_DEFAULT = 0xe016181f;
 
     private static final int[] FOCUSED = {android.R.attr.state_focused};
     private static final int[] SELECTED = {android.R.attr.state_selected};
@@ -54,9 +52,35 @@ final class TvStyle {
     private static final int[] DEFAULT = {};
 
     private final Context context;
+    private TvTheme theme;
 
     TvStyle(Context context) {
         this.context = context;
+        this.theme = TvTheme.load(context);
+    }
+
+    TvTheme theme() {
+        return theme;
+    }
+
+    void reloadTheme() {
+        this.theme = TvTheme.load(context);
+    }
+
+    int accentColor() {
+        return theme.palette.accent;
+    }
+
+    int panelRadius() {
+        return theme.corner.panelDp;
+    }
+
+    int cardRadius() {
+        return theme.corner.cardDp;
+    }
+
+    int itemRadius() {
+        return theme.corner.itemDp;
     }
 
     int dp(float value) {
@@ -102,35 +126,52 @@ final class TvStyle {
         return drawable;
     }
 
-    /** tvOS 高不透深曜石圆角面板底盒（真机无背景模糊时避免透出后方新闻字幕） */
+    /** 联动当前主题色、窗口透明度与圆角大小的面板底盒 */
     GradientDrawable glassSurface() {
-        return tvOsGlass(24);
+        return tvOsGlass(panelRadius());
     }
 
     GradientDrawable tvOsGlass(int radiusDp) {
         GradientDrawable drawable = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xf7181f2e, 0xfa0f131d});
+                new int[]{
+                        theme.withPanelAlpha(theme.palette.panelTop),
+                        theme.withPanelAlpha(theme.palette.panelBottom)
+                });
         drawable.setCornerRadius(dp(radiusDp));
         drawable.setStroke(Math.max(1, dp(1)), 0x33ffffff);
         return drawable;
     }
 
-    /** 100% 不透明深色影院渐变底（用于电子节目表等高密度阅读页） */
+    /** 联动主题色与透明度的胶囊底色 */
+    GradientDrawable chipSurface() {
+        int alpha = Math.max(0xc4, theme.opacity.alpha);
+        return surface(theme.withAlpha(theme.palette.panelTop, alpha), 99, 0x33ffffff);
+    }
+
+    /** 联动主题色、透明度与圆角的选台卡片底盒 */
+    GradientDrawable cardSurface(boolean focused) {
+        int bg = focused
+                ? theme.withAlpha(theme.palette.rowHighlight, Math.min(255, theme.opacity.alpha + 14))
+                : theme.withPanelAlpha(theme.palette.panelBottom);
+        return surface(bg, cardRadius(), focused ? 0xf2ffffff : 0x2bffffff, focused ? 2f : 1f);
+    }
+
+    /** 100% 不透明深色影院渐变底（联动当前主题色，用于节目表与全屏浏览墙） */
     GradientDrawable epgBackdrop() {
         return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xff0a0e18, 0xff0f1523, 0xff0b101b});
+                new int[]{theme.palette.bgTop, theme.palette.bgMid, theme.palette.bgTop});
     }
 
     /** 顶部无边界柔和暗角渐变遮罩 */
     GradientDrawable topScrim() {
         return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xe6060910, 0x8c060910, 0x00060910});
+                new int[]{0xe606080e, 0x8c06080e, 0x0006080e});
     }
 
     /** 底部无边界柔和暗角渐变遮罩 */
     GradientDrawable bottomScrim() {
         return new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
-                new int[]{0xf2060910, 0xb8080c15, 0x33080c15, 0x00080c15});
+                new int[]{0xf206080e, 0xb8080a10, 0x33080a10, 0x00080a10});
     }
 
     LinearLayout panel(int horizontalPadding, int verticalPadding) {
@@ -197,7 +238,7 @@ final class TvStyle {
 
     void styleLiveBadge(TextView badge, boolean onLight) {
         badge.setGravity(Gravity.CENTER_VERTICAL);
-        badge.setPadding(dp(8), dp(2), dp(8), dp(2));
+        badge.setPadding(dp(7), dp(2), dp(7), dp(2));
         badge.setTextColor(onLight ? LIVE_TEXT_ON_LIGHT : LIVE_TEXT);
         badge.setBackground(surface(
                 onLight ? LIVE_BG_ON_LIGHT : LIVE_BG,
@@ -208,7 +249,7 @@ final class TvStyle {
 
     void styleSelectableLiveBadge(TextView badge) {
         badge.setGravity(Gravity.CENTER_VERTICAL);
-        badge.setPadding(dp(8), dp(2), dp(8), dp(2));
+        badge.setPadding(dp(7), dp(2), dp(7), dp(2));
         badge.setDuplicateParentStateEnabled(true);
         ColorStateList textColors = new ColorStateList(
                 new int[][]{SELECTED, FOCUSED, DEFAULT},
@@ -227,30 +268,52 @@ final class TvStyle {
                 new int[]{MUTED, FOCUS_TEXT, FOCUS_TEXT, restingColor});
     }
 
+    /** 高亮态文字/图标着色（用于已收藏的暖金色星标，聚焦时转为深琥珀以确保白底清晰对比） */
+    ColorStateList highlightText(int restingColor, int focusedColor) {
+        return new ColorStateList(new int[][]{DISABLED, FOCUSED, SELECTED, DEFAULT},
+                new int[]{MUTED, focusedColor, focusedColor, restingColor});
+    }
+
     void capsuleSurface(View view) {
+        int alpha = Math.max(0xc4, theme.opacity.alpha);
         StateListDrawable background = new StateListDrawable();
         background.addState(FOCUSED, surface(FOCUS, 99, Color.TRANSPARENT));
         background.addState(SELECTED, surface(FOCUS, 99, Color.TRANSPARENT));
-        background.addState(DEFAULT, surface(0xe01a2130, 99, 0x33ffffff));
+        background.addState(DEFAULT, surface(theme.withAlpha(theme.palette.panelTop, alpha), 99, 0x33ffffff));
         view.setBackground(background);
         attachTvOsFocus(view, 1.04f, dp(6));
     }
 
     void focusSurface(View view) {
+        int r = itemRadius();
         StateListDrawable background = new StateListDrawable();
-        background.addState(FOCUSED, surface(FOCUS, 14, Color.TRANSPARENT));
-        background.addState(SELECTED, surface(FOCUS, 14, Color.TRANSPARENT));
-        background.addState(DEFAULT, surface(0x1effffff, 14, 0x1cffffff));
+        background.addState(FOCUSED, surface(FOCUS, r, Color.TRANSPARENT));
+        background.addState(SELECTED, surface(FOCUS, r, Color.TRANSPARENT));
+        background.addState(DEFAULT, surface(0x1effffff, r, 0x1cffffff));
+        view.setBackground(background);
+        attachTvOsFocus(view, 1.03f, dp(4));
+    }
+
+    /** 激活/已收藏状态的磁贴材质（暖金色微光底色与细描边，视觉区分极清晰） */
+    void activeTileSurface(View view, int accentRgb) {
+        int r = itemRadius();
+        int tintBg = theme.withAlpha(accentRgb, 0x36);
+        int tintStroke = theme.withAlpha(accentRgb, 0xb8);
+        StateListDrawable background = new StateListDrawable();
+        background.addState(FOCUSED, surface(FOCUS, r, Color.TRANSPARENT));
+        background.addState(SELECTED, surface(FOCUS, r, Color.TRANSPARENT));
+        background.addState(DEFAULT, surface(tintBg, r, tintStroke, 1.2f));
         view.setBackground(background);
         attachTvOsFocus(view, 1.03f, dp(4));
     }
 
     /** 滚动列表内的全宽行样式：不做水平放大，杜绝聚焦时左右边缘被滚动容器裁切 */
     void listRowSurface(View view) {
+        int r = itemRadius();
         StateListDrawable background = new StateListDrawable();
-        background.addState(FOCUSED, surface(FOCUS, 13, Color.TRANSPARENT));
-        background.addState(SELECTED, surface(FOCUS, 13, Color.TRANSPARENT));
-        background.addState(DEFAULT, surface(0x1cffffff, 13, 0x1affffff));
+        background.addState(FOCUSED, surface(FOCUS, r, Color.TRANSPARENT));
+        background.addState(SELECTED, surface(FOCUS, r, Color.TRANSPARENT));
+        background.addState(DEFAULT, surface(0x1cffffff, r, 0x1affffff));
         view.setBackground(background);
         attachElevation(view, dp(3));
     }

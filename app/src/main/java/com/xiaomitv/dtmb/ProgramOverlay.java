@@ -2,11 +2,13 @@ package com.xiaomitv.dtmb;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.os.Handler;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -130,10 +132,18 @@ final class ProgramOverlay extends LinearLayout {
         badges = TvComponents.glassChip(activity, style, "");
         rightChips.addView(badges);
 
-        clockChip = TvComponents.glassChip(activity, style, "");
+        // 无边框柔和时钟，避免与按钮混淆
+        clockChip = style.text(15, 0xa8d4dcee, true);
+        clockChip.setFontFeatureSettings("tnum");
+        clockChip.setSingleLine(true);
         LayoutParams clockLp = new LayoutParams(-2, -2);
-        clockLp.leftMargin = style.dp(8);
+        clockLp.leftMargin = style.dp(12);
         rightChips.addView(clockChip, clockLp);
+    }
+
+    void applyTheme() {
+        badges.setBackground(style.chipSurface());
+        progress.setProgressTintList(ColorStateList.valueOf(style.accentColor()));
     }
 
     void show(Channel channel, Program program, Program next, String labels,
@@ -208,25 +218,68 @@ final class ProgramOverlay extends LinearLayout {
         Date end = new Date(program.end());
         String startDay = date.format(start);
         String endDay = date.format(end);
-        String when = startDay + "  " + time.format(start) + " ~ "
+        String when = startDay + "  " + time.format(start) + " – "
                 + (startDay.equals(endDay) ? time.format(end) : endDay + "  " + time.format(end));
-        StringBuilder bodyText = new StringBuilder(channel.label()).append('\n').append(when);
-        if (!program.description().isEmpty()) bodyText.append("\n\n").append(program.description());
+
+        LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(VERTICAL);
+        card.setPadding(style.dp(26), style.dp(24), style.dp(26), style.dp(22));
+
+        TextView heading = style.text(21, TvStyle.TEXT, true);
+        heading.setText(program.title());
+        card.addView(heading);
+
+        TextView metaText = style.text(13, style.accentColor(), true);
+        metaText.setFontFeatureSettings("tnum");
+        metaText.setText(channel.label() + "  ·  " + when);
+        metaText.setPadding(0, style.dp(6), 0, style.dp(14));
+        card.addView(metaText);
+
+        View sep = new View(activity);
+        sep.setBackgroundColor(0x20ffffff);
+        card.addView(sep, new LayoutParams(-1, style.dp(1)));
+
         ScrollView scroll = new ScrollView(activity);
-        TextView content = style.text(17, TvStyle.TEXT, false);
-        content.setLineSpacing(style.dp(4), 1f);
-        content.setPadding(style.dp(24), style.dp(16), style.dp(24), style.dp(16));
-        content.setText(bodyText.toString());
+        scroll.setVerticalScrollBarEnabled(false);
+        TextView content = style.text(15, 0xdce4ecf7, false);
+        content.setLineSpacing(style.dp(5), 1f);
+        content.setPadding(0, style.dp(14), 0, style.dp(18));
+        content.setText(program.description().isEmpty()
+                ? activity.getString(R.string.guide_no_description)
+                : program.description());
         scroll.addView(content);
-        AlertDialog.Builder dialog = new AlertDialog.Builder(activity).setTitle(program.title()).setView(scroll)
-                .setNegativeButton(R.string.action_back, null)
-                .setOnDismissListener(d -> renewTimeout());
+        card.addView(scroll, new LayoutParams(-1, -2));
+
+        LinearLayout actions = new LinearLayout(activity);
+        actions.setOrientation(HORIZONTAL);
+        actions.setGravity(Gravity.END);
+
+        final Dialog[] holder = new Dialog[1];
+        Button primaryFocus = null;
         if (program.start() > System.currentTimeMillis()) {
             boolean enabled = reminders.contains(channel, program);
-            dialog.setPositiveButton(enabled ? R.string.reminder_cancel : R.string.reminder_add,
-                    (view, which) -> reminders.set(channel, program, !enabled));
+            Button remindBtn = style.capsuleButton(
+                    activity.getString(enabled ? R.string.reminder_cancel : R.string.reminder_add),
+                    R.drawable.ic_reminder, () -> {
+                        reminders.set(channel, program, !enabled);
+                        if (holder[0] != null) holder[0].dismiss();
+                    });
+            LayoutParams rLp = new LayoutParams(-2, -2);
+            rLp.rightMargin = style.dp(10);
+            actions.addView(remindBtn, rLp);
+            primaryFocus = remindBtn;
         }
-        dialog.show();
+        Button closeBtn = style.capsuleButton(activity.getString(R.string.action_close), () -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        actions.addView(closeBtn);
+        card.addView(actions, new LayoutParams(-1, -2));
+
+        Dialog dialog = TvComponents.ModalCard.show(activity, style, card, 560);
+        holder[0] = dialog;
+        dialog.setOnDismissListener(d -> renewTimeout());
+        Button focusTarget = primaryFocus != null ? primaryFocus : closeBtn;
+        card.post(focusTarget::requestFocus);
     }
 
     void close() {

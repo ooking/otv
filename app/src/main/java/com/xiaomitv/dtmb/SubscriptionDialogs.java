@@ -40,6 +40,7 @@ final class SubscriptionDialogs {
     }
 
     void route(String key) {
+        style.reloadTheme();
         String current = prefs.getString(key, null);
         List<TvComponents.ChoiceSheet.Option> options = new ArrayList<>();
         Consumer<String> save = value -> {
@@ -65,6 +66,7 @@ final class SubscriptionDialogs {
     }
 
     void sources(TvListings.Channel channel, int current) {
+        style.reloadTheme();
         List<TvComponents.ChoiceSheet.Option> options = new ArrayList<>();
         for (int i = 0; i < channel.streams().size(); i++) {
             int idx = i;

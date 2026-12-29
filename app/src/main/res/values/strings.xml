@@ -49,8 +49,10 @@
     <string name="option_subtitles">Subtitles</string>
     <string name="option_picture_settings">Picture Settings</string>
     <string name="option_sound_settings">Sound Settings</string>
-    <string name="option_favorite_add">Add to Favorites</string>
-    <string name="option_favorite_remove">Remove from Favorites</string>
+    <string name="option_favorite_add">Favorite</string>
+    <string name="option_favorite_remove">Favorited</string>
+    <string name="option_favorite_add_sub">Add to favorites</string>
+    <string name="option_favorite_remove_sub">Tap to remove</string>
     <string name="option_hide_channel">Hide Current Channel</string>
     <string name="option_unhide_channel">Unhide Current Channel</string>
     <string name="option_channel_manager">Channel Manager (Sort &amp; Hide)</string>
@@ -79,11 +81,11 @@
 
     <!-- Channel Sidebar & Empty States -->
     <string name="sidebar_all_channels">All Channels</string>
-    <string name="sidebar_guide">Program Guide (EPG)</string>
+    <string name="sidebar_guide">Guide</string>
     <string name="sidebar_options">Settings</string>
     <string name="sidebar_help">Remote Help</string>
     <string name="sidebar_filter_favorites">Channels: Favorites</string>
-    <string name="sidebar_filter_all">Channels: All</string>
+    <string name="sidebar_filter_all">All</string>
     <string name="badge_playing">Playing</string>
     <string name="sidebar_current_slot">Current</string>
     <string name="sidebar_on_air">On Air</string>

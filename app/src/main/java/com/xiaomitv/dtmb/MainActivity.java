@@ -701,7 +701,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
 
     @Override public void browse() {
         if (channels.isEmpty()) openPhone("feeds");
-        else browser.browse(channels, c -> {
+        else browser.browse(channels, currentId(), previews, c -> {
             TvListings.Channel live = findChannel(c.id());
             if (live != null) select(live);
         });
@@ -816,9 +816,14 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
                     ip ? "" : audioTrackSummary(), this::showAudioTracks));
             items.add(new TvScreen.Option(getString(R.string.option_subtitles), R.drawable.ic_subtitles,
                     ip ? "" : subtitleTrackSummary(), this::showSubtitleTracks));
-            String favorite = getString(favorites.contains(Long.toString(current.id()))
-                    ? R.string.option_favorite_remove : R.string.option_favorite_add);
-            items.add(new TvScreen.Option(favorite, R.drawable.ic_favorite, this::favorite));
+            boolean isFav = favorites.contains(Long.toString(current.id()));
+            items.add(new TvScreen.Option(
+                    getString(isFav ? R.string.option_favorite_remove : R.string.option_favorite_add),
+                    isFav ? R.drawable.ic_favorite_filled : R.drawable.ic_favorite,
+                    getString(isFav ? R.string.option_favorite_remove_sub : R.string.option_favorite_add_sub),
+                    false,
+                    isFav ? TvStyle.GOLD_GUIDE : 0,
+                    this::favorite));
         }
         items.add(new TvScreen.Option(getString(R.string.phone_settings), R.drawable.ic_phone,
                 getString(phone != null && phone.connected() ? R.string.phone_active : R.string.phone_scan),
@@ -869,6 +874,9 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         List<TvScreen.Option> items = new ArrayList<>();
         boolean ip = current != null && current.iptv();
         items.add(new TvScreen.Option(getString(R.string.action_back),R.drawable.ic_settings,this::onBackPressed));
+        TvTheme currentTheme = screen.style.theme();
+        items.add(new TvScreen.Option(getString(R.string.option_appearance), R.drawable.ic_picture,
+                getString(currentTheme.palette.labelRes), this::showAppearanceMenu));
         items.add(new TvScreen.Option(getString(R.string.ip_feeds), R.drawable.ic_channels,
                 getString(R.string.phone_manage_only), () -> openPhone("feeds")));
         String proxySummary = catalog.network.enabled()
@@ -906,6 +914,63 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
                     this::handleListingsPermissionAction));
         }
         return items;
+    }
+
+    private void showAppearanceMenu() {
+        TvTheme t = screen.style.theme();
+        List<TvComponents.ChoiceSheet.Option> menu = new ArrayList<>();
+        menu.add(new TvComponents.ChoiceSheet.Option(
+                getString(R.string.option_theme_color),
+                getString(t.palette.labelRes),
+                false, this::chooseThemeColor));
+        menu.add(new TvComponents.ChoiceSheet.Option(
+                getString(R.string.option_window_opacity),
+                getString(t.opacity.labelRes),
+                false, this::chooseWindowOpacity));
+        menu.add(new TvComponents.ChoiceSheet.Option(
+                getString(R.string.option_corner_radius),
+                getString(t.corner.labelRes),
+                false, this::chooseCornerRadius));
+        TvComponents.ChoiceSheet.show(this, screen.style, getString(R.string.option_appearance), "", menu);
+    }
+
+    private void chooseThemeColor() {
+        TvTheme.Palette current = screen.style.theme().palette;
+        List<TvComponents.ChoiceSheet.Option> options = new ArrayList<>();
+        for (TvTheme.Palette p : TvTheme.Palette.values()) {
+            options.add(new TvComponents.ChoiceSheet.Option(getString(p.labelRes), p == current, () -> {
+                TvTheme.savePalette(preferences, p);
+                screen.applyTheme();
+                refreshOptions();
+            }));
+        }
+        TvComponents.ChoiceSheet.show(this, screen.style, getString(R.string.option_theme_color), "", options);
+    }
+
+    private void chooseWindowOpacity() {
+        TvTheme.Opacity current = screen.style.theme().opacity;
+        List<TvComponents.ChoiceSheet.Option> options = new ArrayList<>();
+        for (TvTheme.Opacity o : TvTheme.Opacity.values()) {
+            options.add(new TvComponents.ChoiceSheet.Option(getString(o.labelRes), o == current, () -> {
+                TvTheme.saveOpacity(preferences, o);
+                screen.applyTheme();
+                refreshOptions();
+            }));
+        }
+        TvComponents.ChoiceSheet.show(this, screen.style, getString(R.string.option_window_opacity), "", options);
+    }
+
+    private void chooseCornerRadius() {
+        TvTheme.Corner current = screen.style.theme().corner;
+        List<TvComponents.ChoiceSheet.Option> options = new ArrayList<>();
+        for (TvTheme.Corner c : TvTheme.Corner.values()) {
+            options.add(new TvComponents.ChoiceSheet.Option(getString(c.labelRes), c == current, () -> {
+                TvTheme.saveCorner(preferences, c);
+                screen.applyTheme();
+                refreshOptions();
+            }));
+        }
+        TvComponents.ChoiceSheet.show(this, screen.style, getString(R.string.option_corner_radius), "", options);
     }
 
     private void showLanguageSettings() {

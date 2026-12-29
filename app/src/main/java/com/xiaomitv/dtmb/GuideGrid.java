@@ -192,6 +192,15 @@ final class GuideGrid extends LinearLayout {
         addView(matrix, new LayoutParams(-1, 0, 1f));
     }
 
+    /** 切换主题色或圆角大小时实时刷新节目表样式 */
+    void applyTheme() {
+        setBackground(style.epgBackdrop());
+        groupChip.setBackground(style.chipSurface());
+        heroTimeSpan.setTextColor(style.accentColor());
+        dayBar.refreshTheme();
+        matrix.invalidate();
+    }
+
     void show(List<Channel> channels, long playingId, boolean onlyFavorites,
               Function<Channel, List<Program>> schedules) {
         cursor = System.currentTimeMillis();
@@ -445,7 +454,6 @@ final class GuideGrid extends LinearLayout {
         private final TextPaint subText = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint badgeText = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
-        private final float radius = style.dp(12);
         private final float cellGap = style.dp(6);
         private int scrollY;
 
@@ -506,12 +514,12 @@ final class GuideGrid extends LinearLayout {
                     float pillH = style.dp(24);
                     float pillTop = rulerHeight - pillH - style.dp(6);
                     rect.set(x, pillTop, x + pillW, pillTop + pillH);
-                    fill.setColor(0x3338bdf8);
+                    fill.setColor(style.theme().withAlpha(style.accentColor(), 0x38));
                     canvas.drawRoundRect(rect, style.dp(99), style.dp(99), fill);
                     stroke.setStrokeWidth(style.dp(1));
-                    stroke.setColor(TvStyle.ACCENT);
+                    stroke.setColor(style.accentColor());
                     canvas.drawRoundRect(rect, style.dp(99), style.dp(99), stroke);
-                    badgeText.setColor(0xff7dd3fc);
+                    badgeText.setColor(0xffffffff);
                     canvas.drawText(activeLabel, x + style.dp(9), pillTop + style.dp(16), badgeText);
                 } else {
                     subText.setColor(0x99d0d8ea);
@@ -535,13 +543,15 @@ final class GuideGrid extends LinearLayout {
                 boolean isRowActive = (r == selectedChannelIndex) && matrixFocused;
                 boolean isPlaying = (ch.id() == playingId);
 
-                // 左侧频道胶囊（不透明深色卡片层次更清晰）
+                // 左侧频道胶囊（联动主题色与圆角大小）
+                float cardRad = style.dp(Math.max(6, style.itemRadius()));
+                TvTheme.Palette pal = style.theme().palette;
                 rect.set(0, top, channelColWidth, bottom);
-                fill.setColor(isRowActive ? 0xff242e47 : 0xff161c2b);
-                canvas.drawRoundRect(rect, radius, radius, fill);
+                fill.setColor(isRowActive ? pal.rowHighlight : pal.panelTop);
+                canvas.drawRoundRect(rect, cardRad, cardRad, fill);
                 stroke.setStrokeWidth(style.dp(1));
                 stroke.setColor(isRowActive ? 0x88ffffff : 0x22ffffff);
-                canvas.drawRoundRect(rect, radius, radius, stroke);
+                canvas.drawRoundRect(rect, cardRad, cardRad, stroke);
 
                 String numStr = ch.number().isEmpty() ? String.valueOf(ch.id()) : ch.number();
                 text.setColor(isRowActive ? TvStyle.TEXT : 0x99d0d8ea);
@@ -617,24 +627,26 @@ final class GuideGrid extends LinearLayout {
             float expand = focused ? style.dp(2) : 0;
             rect.set(left - expand, top - expand, right + expand, bottom + expand);
 
+            float cardRad = style.dp(Math.max(6, style.itemRadius()));
+            TvTheme.Palette pal = style.theme().palette;
             if (focused) {
                 fill.setColor(0xffffffff);
-                canvas.drawRoundRect(rect, radius, radius, fill);
+                canvas.drawRoundRect(rect, cardRad, cardRad, fill);
                 stroke.setStrokeWidth(style.dp(2));
                 stroke.setColor(0x88ffffff);
-                canvas.drawRoundRect(rect, radius, radius, stroke);
+                canvas.drawRoundRect(rect, cardRad, cardRad, stroke);
             } else if (isLive) {
                 fill.setColor(0xff122d2b);
-                canvas.drawRoundRect(rect, radius, radius, fill);
+                canvas.drawRoundRect(rect, cardRad, cardRad, fill);
                 stroke.setStrokeWidth(style.dp(1.2f));
                 stroke.setColor(0x8834d399);
-                canvas.drawRoundRect(rect, radius, radius, stroke);
+                canvas.drawRoundRect(rect, cardRad, cardRad, stroke);
             } else {
-                fill.setColor(p == null ? 0xff111622 : 0xff192032);
-                canvas.drawRoundRect(rect, radius, radius, fill);
+                fill.setColor(p == null ? pal.bgMid : pal.panelTop);
+                canvas.drawRoundRect(rect, cardRad, cardRad, fill);
                 stroke.setStrokeWidth(style.dp(1));
                 stroke.setColor(p == null ? 0x14ffffff : 0x26ffffff);
-                canvas.drawRoundRect(rect, radius, radius, stroke);
+                canvas.drawRoundRect(rect, cardRad, cardRad, stroke);
             }
 
             float availW = rect.width() - style.dp(20);

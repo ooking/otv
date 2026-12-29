@@ -47,8 +47,10 @@
     <string name="option_subtitles">字幕</string>
     <string name="option_picture_settings">图像设置</string>
     <string name="option_sound_settings">声音设置</string>
-    <string name="option_favorite_add">收藏当前频道</string>
-    <string name="option_favorite_remove">取消收藏当前频道</string>
+    <string name="option_favorite_add">收藏频道</string>
+    <string name="option_favorite_remove">已收藏</string>
+    <string name="option_favorite_add_sub">点击加入收藏</string>
+    <string name="option_favorite_remove_sub">点击取消收藏</string>
     <string name="option_hide_channel">隐藏当前频道</string>
     <string name="option_unhide_channel">恢复当前频道显示</string>
     <string name="option_channel_manager">频道管理</string>
@@ -77,11 +79,11 @@
 
     <!-- 频道栏与空状态 -->
     <string name="sidebar_all_channels">全部频道</string>
-    <string name="sidebar_guide">节目指南 (EPG)</string>
-    <string name="sidebar_options">设置选项</string>
+    <string name="sidebar_guide">节目表</string>
+    <string name="sidebar_options">设置</string>
     <string name="sidebar_help">按键帮助</string>
     <string name="sidebar_filter_favorites">频道: 收藏</string>
-    <string name="sidebar_filter_all">频道: 全部</string>
+    <string name="sidebar_filter_all">全部</string>
     <string name="badge_playing">播放中</string>
     <string name="sidebar_current_slot">当前时段</string>
     <string name="sidebar_on_air">正在播出</string>
@@ -136,7 +138,7 @@
     <string name="overlay_tuning">正在调谐频道…</string>
     <string name="overlay_more_info">按 [左键] 查看完整详情</string>
     <string name="guide_live_tag">直播中</string>
-    <string name="guide_group_favorites">收藏频道</string>
+    <string name="guide_group_favorites">收藏</string>
     <string name="guide_group_all">全部频道</string>
     <string name="guide_duration_minutes">(%1$d分钟)</string>
     <string name="guide_no_description">暂无详细内容介绍。</string>
