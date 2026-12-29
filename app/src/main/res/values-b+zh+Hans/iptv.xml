@@ -54,7 +54,6 @@
     <string name="ip_inherit">跟随上一级设置</string>
     <string name="ip_scan">手机扫码添加</string>
     <string name="ip_preparing">正在准备安全配对…</string>
-    <string name="ip_pair_error">无法配对，请检查局域网或使用遥控器输入</string>
     <string name="ip_remote">使用遥控器输入</string>
     <string name="ip_recent">最近观看</string>
     <string name="ip_groups">频道分组</string>
@@ -71,13 +70,17 @@
     <string name="ip_route_now">当前线路</string>
     <string name="ip_no_data">暂无可选轨道</string>
 
-    <string name="phone_settings">手机设置</string>
+    <string name="phone_settings">手机管理</string>
     <string name="phone_active">已配对</string>
-    <string name="phone_scan">扫码管理</string>
-    <string name="phone_connected">已记住这台手机，断开配对或配对其他手机后失效。</string>
+    <string name="phone_scan">扫码或输网址</string>
+    <string name="phone_manage_only">仅手机端配置</string>
+    <string name="phone_connected">已记住这台手机。手机浏览器打开 %1$s 即可直接管理（可添加到手机桌面方便下次打开）；断开配对或配对其他手机后失效。</string>
+    <string name="phone_connected_no_ip">已记住这台手机，断开配对或配对其他手机后失效。</string>
     <string name="phone_disconnect">断开连接</string>
     <string name="phone_scan_again">重新扫码</string>
-    <string name="ip_pair_hint">仅限可信内网，HTTP 明文传输。请在 3 分钟内扫码，或打开 %1$s 输入配对码 %2$s。</string>
+    <string name="ip_pair_hint">此项请在手机上配置。3 分钟内扫码，或在手机浏览器输入 %1$s 并填写配对码 %2$s。\n\n支持在浏览器菜单中选择「添加到主屏幕」以便下次直达（局域网 HTTP 仅支持添加桌面快捷方式，无需安装）。</string>
+    <string name="ip_pair_hint_connected">此项请在手机上配置。已配对手机可直接用浏览器打开 %1$s（或从手机桌面快捷方式进入），也可扫码直达此页面（新设备配对码 %2$s，配对后将替换原手机）。</string>
+    <string name="ip_pair_error">无法启动手机管理服务，请检查电视局域网连接</string>
     <string name="option_more">更多设置</string>
     <string name="exit_question">确定退出 OTV 吗？</string>
     <string name="exit_app">退出</string>

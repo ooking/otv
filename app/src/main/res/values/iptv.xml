@@ -54,7 +54,7 @@
     <string name="ip_inherit">Inherit</string>
     <string name="ip_scan">Scan with phone</string>
     <string name="ip_preparing">Preparing secure pairing…</string>
-    <string name="ip_pair_error">Pairing unavailable. Use the remote or check your network.</string>
+    <string name="ip_pair_error">Unable to start phone management. Please check the TV LAN connection.</string>
     <string name="ip_remote">Enter with remote</string>
     <string name="ip_recent">Recently watched</string>
     <string name="ip_groups">Channel groups</string>
@@ -71,13 +71,16 @@
     <string name="ip_route_now">Current route</string>
     <string name="ip_no_data">No video tracks available</string>
 
-    <string name="phone_settings">Set up with phone</string>
+    <string name="phone_settings">Phone management</string>
     <string name="phone_active">Paired</string>
-    <string name="phone_scan">Scan QR code</string>
-    <string name="phone_connected">Phone paired. Pairing is remembered until disconnected or replaced.</string>
+    <string name="phone_scan">QR or URL</string>
+    <string name="phone_manage_only">Configure on phone</string>
+    <string name="phone_connected">Phone paired. Open %1$s in your phone browser to manage (you can add it to your Home Screen as a shortcut). Valid until disconnected or replaced.</string>
+    <string name="phone_connected_no_ip">Phone paired. Pairing is remembered until disconnected or replaced.</string>
     <string name="phone_disconnect">Disconnect</string>
     <string name="phone_scan_again">Pair another phone</string>
-    <string name="ip_pair_hint">Trusted LAN only · HTTP is unencrypted. Scan within 3 minutes or open %1$s and enter %2$s.</string>
+    <string name="ip_pair_hint">Please configure this on your phone. Scan within 3 minutes, or open %1$s in your phone browser and enter %2$s.\n\nYou can also choose "Add to Home Screen" in your browser menu for quick access (LAN HTTP only supports adding a shortcut, not installing as an app).</string>
+    <string name="ip_pair_hint_connected">Please configure this on your phone. A paired phone can open %1$s directly (or from its Home Screen shortcut), or scan to jump to this page (pairing code %2$s replaces the previous phone).</string>
     <string name="option_more">More settings</string>
     <string name="exit_question">Exit OTV?</string>
     <string name="exit_app">Exit</string>

@@ -1,31 +1,92 @@
-.segments {display:flex;gap:2px;border-radius:10px;background:var(--fill);padding:3px;margin:12px 0}
-.segments button {flex:1;min-height:33px;font-size:14px;font-weight:550;border:0;background:none;border-radius:8px}
+.segments {display:flex;gap:2px;border-radius:11px;background:var(--fill);padding:3px;margin:10px 0 14px}
+.segments button {flex:1;min-height:36px;font-size:14px;font-weight:600;border:0;background:none;border-radius:9px;transition:background-color .15s ease}
 .segments .active {background:var(--card);box-shadow:0 1px 4px #0002}
-.playing {background:linear-gradient(140deg,#263956,#122133 85%);color:#fff;border-radius:20px;padding:20px;box-shadow:0 5px 12px #0a326318}
-.playing h2 {font-size:26px;color:inherit;margin:9px 0 2px;font-weight:650;overflow-wrap:anywhere}
+
+.playing {background:linear-gradient(140deg,#263956,#122133 85%);color:#fff;border-radius:20px;padding:20px;box-shadow:0 5px 14px #0a32631c}
+.playing h2 {font-size:25px;color:inherit;margin:8px 0 2px;font-weight:650;overflow-wrap:anywhere}
 .playing .live {letter-spacing:.04em;color:#8aead0;font-size:13px;font-weight:600}
 .playing p {font-size:15px;margin:6px 0;color:#d7e4f8;overflow-wrap:anywhere}
 .playing progress,.stats progress {width:100%;accent-color:#378ff7;border:0;height:6px;border-radius:5px;display:block;margin:12px 0;background:#809ec555;overflow:hidden}
 progress::-webkit-progress-bar {background:transparent}
 progress::-webkit-progress-value {background:#378ff7;border-radius:6px}
 .playing progress::-webkit-progress-value {background:#72e7ce}
-.remote {display:flex;gap:9px;margin-top:18px}
-.remote button {border:0;background:#ffffff21;border-radius:12px;min-height:46px;flex:1;color:#fff;font-weight:500;font-size:15px}
+.remote {display:flex;gap:9px;margin-top:16px}
+.remote button {border:0;background:#ffffff24;border-radius:12px;min-height:46px;flex:1;color:#fff;font-weight:500;font-size:15px}
 .remote button:active {background:#ffffff55}
-.quick {display:flex;overflow:auto;gap:10px;padding:1px}
-.quick button {flex:none;background:var(--card);border:none;padding:13px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:12px;text-align:left}
+
+.quick {display:flex;overflow:auto;gap:10px;padding:2px 1px;scrollbar-width:none}
+.quick::-webkit-scrollbar {display:none}
+.quick button {flex:none;background:var(--card);border:none;padding:12px 14px;max-width:164px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:12px;text-align:left}
 .quick small {display:block;color:var(--secondary);font-size:12px;margin-bottom:4px}
-.actions {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 4px}
+
+.actions {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px;margin-bottom:8px}
 .actions .link {font-size:15px}
-.agrid .atile[aria-pressed=true] .tpic {outline:3px solid var(--tint);outline-offset:2px}
-.agrid .atile[aria-pressed=true] .tpic::after {content:"✓";background:var(--tint);color:white;position:absolute;right:2px;top:2px;width:20px;height:20px;border-radius:50%;font-size:14px}
+
+/* 订阅卡片与 Clash 总控卡片 */
+.feed-stack {display:flex;flex-direction:column;gap:10px}
+.feed-card {background:var(--card);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.feed-card.is-disabled {opacity:.72}
+.feed-card.is-active {box-shadow:0 0 0 1.5px var(--tint) inset}
+.feed-head {display:flex;align-items:center;gap:12px}
+.feed-info {flex:1;min-width:0}
+.feed-name {font-size:17px;font-weight:600;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.feed-meta {font-size:13px;color:var(--secondary);margin-top:3px;line-height:1.45}
+.feed-meta.warning {color:var(--danger)}
+.feed-probe {font-size:12.5px;color:var(--tint);font-variant-numeric:tabular-nums;margin-top:2px}
+.feed-btns {display:flex;gap:8px;flex-wrap:wrap;padding-top:4px;border-top:.5px solid var(--sep)}
+.feed-btn {
+  flex:1;min-width:76px;border:0;border-radius:10px;background:var(--fill);
+  color:var(--label);font-size:14px;font-weight:500;min-height:38px;padding:6px 10px;
+}
+.feed-btn.tint {color:var(--tint)}
+.feed-btn.primary {background:var(--tint);color:#fff}
+.feed-btn:active {filter:brightness(.92)}
+
+.proxy-hero {background:var(--card);border-radius:16px;padding:16px;margin-bottom:14px;display:flex;flex-direction:column;gap:12px}
+.proxy-hero-top {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.proxy-hero-title {font-size:18px;font-weight:650}
+.proxy-hero-sub {font-size:13px;color:var(--secondary);margin-top:2px}
+.proxy-hero-grid {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.proxy-stat {
+  border:0;border-radius:12px;background:var(--fill);padding:10px 12px;text-align:left;
+  display:flex;flex-direction:column;gap:3px;min-height:56px;
+}
+.proxy-stat small {font-size:12px;color:var(--secondary)}
+.proxy-stat strong {font-size:14px;font-weight:600;color:var(--tint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* 添加/编辑订阅：折叠高级选项 */
+details.advanced {margin-top:12px;background:var(--card);border-radius:12px;overflow:hidden}
+details.advanced summary {
+  list-style:none;cursor:pointer;padding:13px 16px;font-size:15px;font-weight:500;
+  color:var(--secondary);display:flex;align-items:center;justify-content:space-between;min-height:48px;
+}
+details.advanced summary::-webkit-details-marker {display:none}
+details.advanced summary::after {content:"展开 ▾";font-size:13px;color:var(--tint)}
+details.advanced[open] summary::after {content:"收起 ▴"}
+details.advanced .list {border-radius:0;border-top:.5px solid var(--sep)}
+
+/* 节目表横向日期胶囊 */
+.day-pills {display:flex;gap:7px;overflow-x:auto;padding:4px 0 10px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.day-pills::-webkit-scrollbar {display:none}
+.day-pills button {
+  flex:none;border:0;border-radius:12px;background:var(--card);padding:8px 13px;
+  font-size:13px;font-weight:500;color:var(--secondary);min-height:38px;white-space:nowrap;
+}
+.day-pills button.active {background:var(--tint);color:#fff;font-weight:600}
+
+/* 桌面添加引导卡片 */
+.tip-card {background:var(--card);border-radius:14px;padding:14px 16px;margin-top:10px}
+.tip-card h4 {margin:0 0 6px;font-size:15px;font-weight:600}
+.tip-card p {margin:4px 0;font-size:13.5px;line-height:1.5;color:var(--secondary)}
+.tip-card code {font:13px ui-monospace,monospace;background:var(--fill);padding:2px 6px;border-radius:5px;color:var(--label)}
+
 .stats {display:block}
 .stats progress {height:8px;margin:8px 0 1px;background:var(--fill)}
 .stats .val {float:right;font-size:14px}
 .report {background:var(--card);color:var(--label);border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 ui-monospace,monospace;padding:14px;user-select:text}
 .sheet .sheet-head {position:sticky;top:-8px;padding:6px 0;z-index:3;background:var(--sheet)}
 .sheet .foot + .list,.list + .list {margin-top:14px}
-.sheet .item input[type=number] {width:80px}
+.sheet .item input[type=number] {width:84px}
 .item input[type=file] {display:block;width:100%;margin:10px 0}
 #content .list .item .val {font-size:15px}
 #content .item .val.marked {color:var(--tint)}

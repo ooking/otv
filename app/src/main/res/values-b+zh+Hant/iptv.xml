@@ -54,7 +54,6 @@
     <string name="ip_inherit">跟隨上層設定</string>
     <string name="ip_scan">手機掃碼新增</string>
     <string name="ip_preparing">正在準備安全配對…</string>
-    <string name="ip_pair_error">無法配對，請檢查區域網路或使用遙控器輸入</string>
     <string name="ip_remote">使用遙控器輸入</string>
     <string name="ip_recent">最近觀看</string>
     <string name="ip_groups">頻道群組</string>
@@ -71,13 +70,17 @@
     <string name="ip_route_now">目前線路</string>
     <string name="ip_no_data">暫無可選軌道</string>
 
-    <string name="phone_settings">手機設定</string>
+    <string name="phone_settings">手機管理</string>
     <string name="phone_active">已配對</string>
-    <string name="phone_scan">掃碼管理</string>
-    <string name="phone_connected">已記住這台手機，中斷配對或配對其他手機後失效。</string>
+    <string name="phone_scan">掃碼或輸網址</string>
+    <string name="phone_manage_only">僅手機端設定</string>
+    <string name="phone_connected">已記住這台手機。手機瀏覽器開啟 %1$s 即可直接管理（可加入手機桌面方便下次開啟）；中斷配對或配對其他手機後失效。</string>
+    <string name="phone_connected_no_ip">已記住這台手機，中斷配對或配對其他手機後失效。</string>
     <string name="phone_disconnect">中斷連線</string>
     <string name="phone_scan_again">重新掃碼</string>
-    <string name="ip_pair_hint">僅限可信內網，HTTP 明文傳輸。請在 3 分鐘內掃碼，或開啟 %1$s 輸入配對碼 %2$s。</string>
+    <string name="ip_pair_hint">此項請在手機上設定。3 分鐘內掃碼，或在手機瀏覽器輸入 %1$s 並填寫配對碼 %2$s。\n\n可在瀏覽器選單選擇「加入主畫面」以便下次直達（區域網路 HTTP 僅支援新增桌面捷徑，無需安裝）。</string>
+    <string name="ip_pair_hint_connected">此項請在手機上設定。已配對手機可直接用瀏覽器開啟 %1$s（或從手機桌面捷徑進入），也可掃碼直達此頁面（新裝置配對碼 %2$s，配對後將取代原手機）。</string>
+    <string name="ip_pair_error">無法啟動手機管理服務，請檢查電視區域網路連線</string>
     <string name="option_more">更多設定</string>
     <string name="exit_question">確定退出 OTV 嗎？</string>
     <string name="exit_app">退出</string>

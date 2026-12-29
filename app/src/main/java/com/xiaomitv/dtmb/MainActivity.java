@@ -28,13 +28,9 @@ import android.util.Log;
 import android.view.KeyEvent;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
-import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.net.URI;
-import java.net.URISyntaxException;
-import java.net.MalformedURLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -46,7 +42,6 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity implements TvScreen.Actions, Playback.Listener {
     private static final String TAG = "DtmbListings";
     private static final int LISTINGS_REQUEST = 1;
-    private static final int XMLTV_REQUEST = 2;
     private static final String PREF_PERMISSION_ASKED = "listings_permission_asked";
     private static final String STATE_MUTE_WARNED = "mute_warned";
 
@@ -109,7 +104,6 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     private PhonePairing phone;
     private AlertDialog exitDialog;
     private boolean moreOptions;
-    private ChannelManageDialog channelManager;
     private long channelRevision;
     private boolean startupApplied;
     private ChannelBrowser browser;
@@ -185,7 +179,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         catalog = new IptvCatalog(this, preferences, handler, guide, this::mergeChannels,
                 id -> { if (active) Toast.makeText(this,id,Toast.LENGTH_LONG).show(); });
         internet = new IptvPlayer(this, screen.stream, catalog, preferences, this);
-        subscriptions = new SubscriptionDialogs(this, preferences, catalog, this::networkChanged, this::openPhone);
+        subscriptions = new SubscriptionDialogs(this, preferences, catalog, this::networkChanged);
         browser = new ChannelBrowser(this, preferences, catalog, this::renderGuide, () -> openPhone("groups"));
         previews.network(catalog.network);
         // 新安装默认开启小米音频兼容，避免小米/红米电视首次打开有画无声
@@ -221,7 +215,6 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         usage.pause();
         if (phone != null) { phone.close(); phone = null; }
         if (exitDialog != null) exitDialog.dismiss();
-        subscriptions.pause();
         catalog.pause();
         handler.removeCallbacks(idleProxy);
         handler.postDelayed(idleProxy, 65000);
@@ -250,7 +243,6 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         dismissHelpDialog();
         dismissAboutDialog();
         if (usageDialog != null) usageDialog.dismiss();
-        if (channelManager != null) channelManager.dismiss();
         usage.close();
         if (mediaSession != null) {
             mediaSession.setActive(false);
@@ -277,16 +269,6 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
             }
             loadChannels();
         }
-    }
-
-    @Override
-    protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        if (request != XMLTV_REQUEST || result != RESULT_OK || data == null) return;
-        Uri uri = data.getData();
-        if (uri == null || !"content".equals(uri.getScheme())) return;
-        Toast.makeText(this, R.string.xmltv_toast_importing, Toast.LENGTH_SHORT).show();
-        guide.importXmlTv(uri, this::showImportResult);
     }
 
     @Override
@@ -561,8 +543,12 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
 
     private void phoneSettings() {
         if (phone == null || !phone.connected()) { openPhone("home"); return; }
+        String url = phone.address();
+        String message = url != null
+                ? getString(R.string.phone_connected, url)
+                : getString(R.string.phone_connected_no_ip);
         new AlertDialog.Builder(this).setTitle(R.string.phone_settings)
-                .setMessage(R.string.phone_connected)
+                .setMessage(message)
                 .setPositiveButton(R.string.phone_scan_again,(d,i) -> openPhone("home"))
                 .setNeutralButton(R.string.phone_disconnect,(d,i) -> { if (phone != null) phone.disconnect(); })
                 .setNegativeButton(R.string.action_back,null).show();
@@ -720,7 +706,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     }
 
     @Override public void browse() {
-        if (channels.isEmpty()) subscriptions.list(false);
+        if (channels.isEmpty()) openPhone("feeds");
         else browser.browse(channels, c -> {
             TvListings.Channel live = findChannel(c.id());
             if (live != null) select(live);
@@ -792,7 +778,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
 
     @Override
     public void importXmlTv() {
-        chooseXmlTvSource();
+        openPhone("guide-sources");
     }
 
     @Override
@@ -850,7 +836,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         }
         if (!rawChannels.isEmpty()) {
             items.add(new TvScreen.Option(getString(R.string.option_channel_manager), R.drawable.ic_channels,
-                    "", current != null, this::openChannelManager));
+                    getString(R.string.phone_manage_only), current != null, () -> openPhone("manage")));
         }
         items.add(new TvScreen.Option(getString(R.string.option_reminders), R.drawable.ic_reminder,
                 reminders.summary(), reminders::manage));
@@ -877,15 +863,12 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         boolean ip = current != null && current.iptv();
         items.add(new TvScreen.Option(getString(R.string.action_back),R.drawable.ic_settings,this::onBackPressed));
         items.add(new TvScreen.Option(getString(R.string.ip_feeds), R.drawable.ic_channels,
-                () -> subscriptions.list(false)));
+                getString(R.string.phone_manage_only), () -> openPhone("feeds")));
+        String proxySummary = catalog.network.enabled()
+                ? catalog.network.activeProfile().name()
+                : getString(R.string.ip_disabled) + " · " + getString(R.string.phone_manage_only);
         items.add(new TvScreen.Option(getString(R.string.ip_proxy), R.drawable.ic_settings,
-                catalog.network.enabled() ? catalog.network.activeProfile().name() : getString(R.string.ip_disabled),
-                () -> subscriptions.list(true)));
-        if (current != null) {
-            String hideLabel = getString(hiddenChannels.contains(Long.toString(current.id()))
-                    ? R.string.option_unhide_channel : R.string.option_hide_channel);
-            items.add(new TvScreen.Option(hideLabel, R.drawable.ic_visibility, this::toggleCurrentChannelHidden));
-        }
+                proxySummary, () -> openPhone("proxy")));
         items.add(new TvScreen.Option(getString(R.string.option_clock), R.drawable.ic_clock,
                 screen.clock.summary(), () -> screen.clock.choose(this::refreshOptions)));
         items.add(new TvScreen.Option(getString(R.string.usage_title), R.drawable.ic_usage, () -> {
@@ -899,10 +882,6 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         if (findSetupIntent() != null) {
             items.add(new TvScreen.Option(getString(R.string.option_xiaomi_scan), R.drawable.ic_settings,
                     getString(R.string.option_xiaomi_scan_summary), false, this::openSetup));
-        }
-        if (!channels.isEmpty()) {
-            items.add(new TvScreen.Option(getString(R.string.option_import_xmltv),
-                    R.drawable.ic_import, this::chooseXmlTvSource));
         }
         if (current != null && !ip) {
             items.add(new TvScreen.Option(getString(R.string.option_audio_diagnostics),
@@ -959,56 +938,6 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
                 : getString(R.string.subtitle_off);
     }
 
-    private void toggleCurrentChannelHidden() {
-        if (current == null) return;
-        String idStr = Long.toString(current.id());
-        if (hiddenChannels.contains(idStr)) {
-            hiddenChannels.remove(idStr);
-            Toast.makeText(this, getString(R.string.channel_mgr_toast_restored, current.name()),
-                    Toast.LENGTH_SHORT).show();
-        } else {
-            hiddenChannels.add(idStr);
-            Toast.makeText(this, getString(R.string.channel_mgr_toast_hidden_hint, current.name()),
-                    Toast.LENGTH_SHORT).show();
-        }
-        ChannelManager.saveHidden(preferences, hiddenChannels);
-        reapplyChannels();
-    }
-
-    private void openChannelManager() {
-        if (allChannels.isEmpty() && rawChannels.isEmpty()) {
-            Toast.makeText(this, R.string.channel_mgr_toast_empty, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        screen.hidePanels();
-        ChannelManageDialog dialog = new ChannelManageDialog(this, screen.style, allChannels,
-                hiddenChannels, favorites, currentId(), new ChannelManageDialog.Listener() {
-            @Override
-            public void onChannelsUpdated(List<TvListings.Channel> newOrder, Set<String> hidden, Set<String> favs) {
-                channelOrder = ChannelManager.extractIds(newOrder);
-                ChannelManager.saveOrder(preferences, channelOrder);
-                hiddenChannels = new HashSet<>(hidden);
-                ChannelManager.saveHidden(preferences, hiddenChannels);
-                favorites = new HashSet<>(favs);
-                preferences.edit().putStringSet("favorites", new HashSet<>(favorites)).apply();
-                reapplyChannels();
-            }
-
-            @Override
-            public void onResetDefaultOrder() {
-                channelOrder = Collections.emptyList();
-                ChannelManager.saveOrder(preferences, channelOrder);
-                reapplyChannels();
-                Toast.makeText(MainActivity.this, R.string.channel_mgr_toast_order_reset, Toast.LENGTH_SHORT).show();
-            }
-        });
-        channelManager = dialog;
-        dialog.setOnDismissListener(d -> {
-            if (channelManager == dialog) channelManager = null;
-        });
-        dialog.show();
-    }
-
     private void showSubtitleTracks() {
         if (current != null && current.iptv()) { internet.tracks(C.TRACK_TYPE_TEXT, R.string.subtitle_dialog_title); return; }
         List<TvTrackInfo> tracks = playback.subtitleTracks();
@@ -1048,71 +977,6 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
                                 .setPositiveButton(R.string.action_close, null).show();
                     }
                 }).setNegativeButton(R.string.action_cancel, null).show();
-    }
-
-    private void chooseXmlTvSource() {
-        new AlertDialog.Builder(this).setTitle(R.string.option_import_xmltv)
-                .setItems(new String[]{
-                                getString(R.string.xmltv_source_hk),
-                                getString(R.string.xmltv_source_hoy),
-                                getString(R.string.xmltv_source_url),
-                                getString(R.string.xmltv_source_local)
-                        },
-                        (dialog, which) -> {
-                            switch (which) {
-                                case 0 -> downloadXmlTv(XmlTvImporter.HONG_KONG_FEED);
-                                case 1 -> downloadXmlTv(
-                                        "https://raw.githubusercontent.com/litiande03/epg/master/pl.xml.gz");
-                                case 2 -> askXmlTvUrl();
-                                case 3 -> openXmlTv();
-                                default -> { }
-                            }
-                        })
-                .setNegativeButton(R.string.action_cancel, null).show();
-    }
-
-    private void askXmlTvUrl() {
-        EditText field = new EditText(this);
-        field.setSingleLine();
-        field.setHint("https://…");
-        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        new AlertDialog.Builder(this).setTitle(R.string.xmltv_url_title).setView(field)
-                .setPositiveButton(R.string.action_import, (dialog, which) ->
-                        downloadXmlTv(field.getText().toString().trim()))
-                .setNegativeButton(R.string.action_cancel, null).show();
-    }
-
-    private void downloadXmlTv(String address) {
-        try {
-            URI uri = new URI(address);
-            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
-                    || uri.getUserInfo() != null) {
-                showImportResult(getString(R.string.xmltv_err_direct_https));
-                return;
-            }
-            guide.downloadXmlTv(uri.toURL(), this::showImportResult);
-            Toast.makeText(this, R.string.xmltv_toast_downloading, Toast.LENGTH_SHORT).show();
-        } catch (URISyntaxException | MalformedURLException exception) {
-            showImportResult(getString(R.string.xmltv_err_valid_https));
-        }
-    }
-
-    private void showImportResult(String message) {
-        new AlertDialog.Builder(this).setTitle(R.string.xmltv_result_title)
-                .setMessage(message).setPositiveButton(R.string.action_close, null).show();
-    }
-
-    private void openXmlTv() {
-        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-        try {
-            startActivityForResult(picker, XMLTV_REQUEST);
-        } catch (ActivityNotFoundException exception) {
-            new AlertDialog.Builder(this).setTitle(R.string.xmltv_result_title)
-                    .setMessage(R.string.xmltv_err_no_picker)
-                    .setPositiveButton(R.string.action_close, null).show();
-        }
     }
 
     private void showAudioTracks() {
@@ -1355,9 +1219,9 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     private TvScreen.EmptyState allHiddenEmptyState() {
         return new TvScreen.EmptyState(
                 getString(R.string.empty_all_hidden),
-                getString(R.string.option_channel_manager),
-                R.drawable.ic_channels,
-                this::openChannelManager);
+                getString(R.string.phone_settings),
+                R.drawable.ic_phone,
+                () -> openPhone("manage"));
     }
 
     private void applyChannels(List<TvListings.Channel> result, TvScreen.EmptyState state) {
@@ -1367,15 +1231,16 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     }
 
     private void chooseSource() {
+        if (discoverTuners().isEmpty() || broadcastState == null || !broadcastState.hasAction()) {
+            openPhone("feeds");
+            return;
+        }
         List<String> entries = new ArrayList<>();
         entries.add(getString(R.string.phone_settings));
-        entries.add(getString(R.string.ip_remote));
-        if (!discoverTuners().isEmpty() && broadcastState != null && broadcastState.hasAction())
-            entries.add("TV · " + broadcastState.actionLabel());
+        entries.add("TV · " + broadcastState.actionLabel());
         new AlertDialog.Builder(this).setTitle(R.string.ip_feeds)
-                .setItems(entries.toArray(new String[0]), (d,i) -> {
-                    if (i == 0) openPhone("add");
-                    else if (i == 1) subscriptions.manual(false);
+                .setItems(entries.toArray(new String[0]), (d, i) -> {
+                    if (i == 0) openPhone("feeds");
                     else broadcastState.action().run();
                 }).show();
     }
@@ -1390,9 +1255,6 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         allChannels = channelResult.allSorted();
         channelRevision++;
         channels = channelResult.visible();
-        if (channelManager != null && channelManager.isShowing()) {
-            channelManager.sync(allChannels,hiddenChannels,favorites,currentId());
-        }
         browser.lineup(channels);
         guide.setChannels(channels);
         emptyState = new TvScreen.EmptyState(getString(R.string.ip_welcome),

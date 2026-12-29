@@ -50,6 +50,12 @@ final class PhonePairing {
 
     boolean connected() { return access.paired(); }
 
+    /** 返回当前可用的局域网访问地址，未监听时返回 null。 */
+    String address() {
+        InetAddress ip = bound;
+        return server != null && ip != null ? "http://" + ip.getHostAddress() + ":" + PORT : null;
+    }
+
     void start() {
         worker.scheduleWithFixedDelay(this::refreshListener,0,10,TimeUnit.SECONDS);
     }
@@ -108,8 +114,9 @@ final class PhonePairing {
                 main.post(() -> {
                     if (closed || dialog != prompt) return;
                     image.setImageBitmap(qr);
-                    prompt.setMessage(activity.getString(R.string.ip_pair_hint,url,access.offer(token)));
-                    main.postDelayed(expire,180000);
+                    int hintRes = connected() ? R.string.ip_pair_hint_connected : R.string.ip_pair_hint;
+                    prompt.setMessage(activity.getString(hintRes, url, access.offer(token)));
+                    main.postDelayed(expire, 180000);
                 });
             } catch (Exception unavailable) {
                 main.post(() -> {
@@ -130,7 +137,7 @@ final class PhonePairing {
     private void pairingChanged() {
         if (closed) return;
         dismiss();
-        if (connected()) Toast.makeText(activity,R.string.phone_connected,Toast.LENGTH_LONG).show();
+        if (connected()) Toast.makeText(activity,R.string.phone_connected_no_ip,Toast.LENGTH_LONG).show();
         changed.run();
     }
 
