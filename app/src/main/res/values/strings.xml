@@ -65,12 +65,12 @@
     <string name="option_about">About OTV</string>
 
     <!-- About OTV -->
-    <string name="about_tagline">Modern DTMB Live TV player built for Xiaomi Android TV</string>
+    <string name="about_tagline">DTMB and IPTV for Android TV</string>
     <string name="about_label_version">Version</string>
     <string name="about_label_build_date">Build Date</string>
     <string name="about_label_github">GitHub</string>
     <string name="about_label_license">License</string>
-    <string name="about_value_license">MIT License</string>
+    <string name="about_value_license">OTV · MIT  /  Mihomo · GPLv3</string>
     <string name="about_label_platform">Architecture</string>
     <string name="about_value_platform">Android TV Input Framework (TIF) · DTMB</string>
     <string name="about_label_features">Highlights</string>

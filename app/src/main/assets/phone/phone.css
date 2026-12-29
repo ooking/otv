@@ -1,0 +1,55 @@
+/* OTV additions to the Aerial grouped settings UI. */
+button,input,select {font:inherit;color:inherit}
+button {cursor:pointer}
+a,.link {background:none;color:var(--tint);border:0;text-decoration:none;padding:0}
+.link {font-size:16px;min-height:42px}
+header {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:16px}
+header p {overflow-wrap:anywhere}
+header button {flex:none}
+nav button svg {width:25px;height:25px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linejoin:round;stroke-linecap:round}
+.item .txt,.sheet h3,.foot {overflow-wrap:anywhere}
+.item .val {max-width:48%;text-overflow:ellipsis;overflow:hidden}
+.item .chev {font:24px/1 system-ui;margin:-4px 0 0 -4px}
+.item .sub {line-height:1.45}
+.item input:not(.switch),.item select {font-size:16px;border:0;background:none;min-width:0;text-align:right;flex:1}
+.item input.url {text-align:left;display:block;width:100%;margin-top:7px}
+.field {display:block}
+.field span {font-size:13px;color:var(--secondary)}
+.sheet-head {display:grid;grid-template-columns:62px 1fr 62px;align-items:center;gap:5px;margin:0 0 12px}
+.sheet-head h3 {margin:0;line-height:1.3}
+#cancel {text-align:left}
+#done {font-weight:600;text-align:right}
+.sheet .grab {margin-bottom:1px}
+.sheet .list:first-child {margin-top:4px}
+.sheet-body .list {margin-bottom:10px}
+body.modal {overflow:hidden}
+.toast {bottom:calc(var(--tabbar) + 24px);width:max-content;text-align:center}
+body.busy #content,body.busy nav,body.busy .sheet-wrap,body.busy header {pointer-events:none}
+body.busy .toast {pointer-events:auto}
+.item .plus {color:white;background:#34c759;width:24px;height:24px;font-size:23px;display:grid;place-content:center;border-radius:50%;line-height:1}
+.item .badge {display:grid;place-items:center;width:34px;height:34px;border-radius:9px;background:#007aff;color:white;font-size:13px;font-weight:650;flex:none}
+.item .badge.proxy {background:#5856d6}
+.item .badge.play {background:#30ad62}
+.item .badge.dim {background:#81818b}
+.item .status {color:#16a15a}
+.item .warning {color:var(--danger)}
+.search {display:block;width:100%;font-size:16px;padding:10px 12px;border-radius:11px;border:0;background:var(--fill);margin:12px 0}
+.filters {display:flex;gap:7px;overflow:auto;padding-bottom:12px;scrollbar-width:none}
+.filters button {flex:none;font-size:14px;border:none;border-radius:18px;background:var(--fill);padding:7px 13px}
+.filters .selected {background:var(--tint);color:white}
+.agrid {--cols:3;gap:16px 10px;padding:14px}
+.atile {border:0;background:none;padding:0}
+.atile .tpic {position:relative;display:grid;place-items:center;border-radius:9px;font-size:19px;font-weight:650;color:white;background:linear-gradient(135deg,#22518a,#449ee2)}
+.atile:nth-child(4n+2) .tpic {background:linear-gradient(135deg,#5145a1,#a597ed)}
+.atile:nth-child(4n+3) .tpic {background:linear-gradient(135deg,#1b687b,#41b3b1)}
+.atile:nth-child(4n+4) .tpic {background:linear-gradient(135deg,#7d374d,#d78073)}
+.atile .n {font-size:13px}
+.atile.dim {opacity:.55}
+.atile .corner {position:absolute;left:6px;top:4px;font-size:11px}
+.atile .star {position:absolute;right:6px;bottom:3px;color:#ffe07c;font-size:14px}
+.atile.now .tpic {outline:2px solid var(--tint);outline-offset:2px}
+.agrid .atile.target .tpic {outline:3px dashed var(--tint);outline-offset:2px}
+.agrid.sorting {touch-action:none}
+.list.more {margin-top:14px}
+@media(min-width:550px){.agrid{--cols:5}}
+@media(min-width:900px){.agrid{--cols:6}}

@@ -122,6 +122,7 @@ final class ProgramGuide {
     void refreshAfterTune(Channel channel) {
         cancelTunedRefresh();
         if (!active) return;
+        if (channel.iptv()) return;
         tunedChannel = channel;
         tunedAttempts = 0;
         handler.postDelayed(tunedRefresh, 1_000);
@@ -157,6 +158,23 @@ final class ProgramGuide {
 
     List<Program> schedule(Channel channel) {
         return snapshot.getOrDefault(channel.guideKey(), Collections.emptyList());
+    }
+
+    Map<String,List<Program>> snapshot() { return snapshot; }
+
+    void acceptIptv(Map<String, List<Program>> rows) { acceptIptv(rows, ok -> {}); }
+
+    void acceptIptv(Map<String, List<Program>> rows, Consumer<Boolean> done) {
+        worker.execute(() -> {
+            try {
+                cache.update(GuideCache.XMLTV, rows, System.currentTimeMillis());
+                publishCache();
+                handler.post(() -> done.accept(true));
+            } catch (android.database.SQLException failure) {
+                handler.post(() -> done.accept(false));
+                Log.w(TAG, "IPTV guide cache unavailable: " + failure.getClass().getSimpleName());
+            }
+        });
     }
 
     void importXmlTv(Uri uri, Consumer<String> result) {
@@ -226,6 +244,8 @@ final class ProgramGuide {
 
     private boolean refreshSystem(List<Channel> lineup, CancellationSignal signal, boolean tuned) {
         try {
+            lineup = lineup.stream().filter(c -> !c.iptv()).collect(java.util.stream.Collectors.toList());
+            if (lineup.isEmpty()) return false;
             signal.throwIfCanceled();
             long now = System.currentTimeMillis();
             // Backfill on the first full query and on lineup changes, then poll a short overlap.

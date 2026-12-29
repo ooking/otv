@@ -189,7 +189,7 @@ final class GuideGrid extends LinearLayout {
         this.schedules = schedules;
         now = System.currentTimeMillis();
         earliest = now - GuideCache.HISTORY;
-        groupPill.setText(onlyFavorites ? R.string.guide_group_favorites : R.string.guide_group_all);
+        groupPill.setText(actions.groupLabel());
 
         if (channels.isEmpty()) {
             clockView.setText(clockFormat.format(new Date(now)));
@@ -462,7 +462,8 @@ final class GuideGrid extends LinearLayout {
             }
 
             // 绘制各频道的节目卡片
-            for (int c = 0; c < channels.size(); c++) {
+            for (int c = Math.max(0, (int) (scrollX / columnWidth));
+                 c < channels.size() && c * columnWidth <= scrollX + w - rulerWidth; c++) {
                 int colLeft = c * columnWidth;
                 int colRight = colLeft + columnWidth;
                 // 仅绘制视口内列
@@ -534,7 +535,8 @@ final class GuideGrid extends LinearLayout {
             canvas.drawRect(rulerWidth, 0, w, headerHeight, paint);
 
             canvas.translate(rulerWidth - scrollX, 0);
-            for (int c = 0; c < channels.size(); c++) {
+            for (int c = Math.max(0, (int) (scrollX / columnWidth));
+                 c < channels.size() && c * columnWidth <= scrollX + w - rulerWidth; c++) {
                 int colLeft = c * columnWidth;
                 int colRight = colLeft + columnWidth;
                 if (colRight < scrollX || colLeft > scrollX + (w - rulerWidth)) continue;

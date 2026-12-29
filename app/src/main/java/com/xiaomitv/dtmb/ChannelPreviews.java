@@ -18,6 +18,44 @@ final class ChannelPreviews {
     private volatile long generation;
     private volatile boolean unavailable;
     private Runnable pending;
+    private IptvNetwork network;
+    private final java.util.concurrent.ThreadPoolExecutor logos = new java.util.concurrent.ThreadPoolExecutor(
+            1, 2, 20, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(16),
+            new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
+
+    void network(IptvNetwork network) { this.network = network; }
+
+    void loadLogo(TvListings.Channel channel, android.widget.ImageView image) {
+        if (channel.logo().isEmpty() || network == null) return;
+        String key = channel.guideKey() + ":" + channel.logo();
+        android.content.Context app = image.getContext().getApplicationContext();
+        image.setTag(key);
+        Bitmap cached = images.get(key);
+        if (cached != null) { image.setImageBitmap(cached); return; }
+        image.postDelayed(() -> {
+            if (!image.isShown() || !key.equals(image.getTag()) || logos.isShutdown()) return;
+            logos.execute(() -> {
+                try {
+                    byte[] data = channel.logo().startsWith("local:")
+                            ? ChannelEdits.logo(app,channel.id()) : network.download(channel.logo(), 384 * 1024,
+                            network.routes(channel.feed(),channel.id()),false).data();
+                    android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+                    bounds.inJustDecodeBounds = true;
+                    android.graphics.BitmapFactory.decodeByteArray(data,0,data.length,bounds);
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0
+                            || bounds.outWidth > 4096 || bounds.outHeight > 4096) return;
+                    bounds.inJustDecodeBounds = false;
+                    bounds.inSampleSize = 1;
+                    while (Math.max(bounds.outWidth,bounds.outHeight) / bounds.inSampleSize > 192)
+                        bounds.inSampleSize *= 2;
+                    Bitmap logo = android.graphics.BitmapFactory.decodeByteArray(data,0,data.length,bounds);
+                    if (logo == null) return;
+                    images.put(key,logo);
+                    handler.post(() -> { if (key.equals(image.getTag())) image.setImageBitmap(logo); });
+                } catch (Exception unavailable) { /* Optional artwork. */ }
+            });
+        }, 250);
+    }
 
     ChannelPreviews(Handler handler) {
         this.handler = handler;
@@ -77,6 +115,7 @@ final class ChannelPreviews {
     void close() {
         cancel();
         worker.shutdownNow();
+        logos.shutdownNow();
         images.evictAll();
     }
 }

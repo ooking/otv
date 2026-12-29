@@ -16,9 +16,11 @@
         android:label="${appLabel}"
         android:localeConfig="@xml/locales_config"
         android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/otv_network"
         android:theme="@style/AppTheme">
         <uses-library android:name="mitvmiddlewareimpl" android:required="false" />
         <uses-native-library android:name="libcom_mediatek_twoworlds_tv_jni.so" android:required="false" />
+        <service android:name=".MihomoService" android:exported="false" android:process=":mihomo" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

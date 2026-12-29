@@ -44,12 +44,19 @@ final class PlaybackClock {
         return choices[position];
     }
 
+    int position() { return position; }
+
+    void set(int index) {
+        if (index < 0 || index >= choices.length) throw new IllegalArgumentException();
+        position = index;
+        preferences.edit().putInt(PREF,index).apply();
+        apply();
+    }
+
     void choose(Runnable onChange) {
         new AlertDialog.Builder(activity).setTitle(R.string.option_clock)
                 .setSingleChoiceItems(choices, position, (dialog, index) -> {
-                    position = index;
-                    preferences.edit().putInt(PREF, index).apply();
-                    apply();
+                    set(index);
                     dialog.dismiss();
                     onChange.run();
                 })

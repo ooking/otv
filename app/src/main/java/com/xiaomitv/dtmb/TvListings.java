@@ -19,9 +19,23 @@ final class TvListings {
     static final String PERMISSION = "android.permission.READ_TV_LISTINGS";
     static final String INPUT_ID = "com.mediatek.tvinput/.tuner.TunerInputService/HW0";
 
-    record Channel(long id, String number, String name) {
+    record Channel(long id, String number, String name, long feed, String group, String tvg,
+                   String alias, String logo, List<String> streams, String originalName) {
+        Channel(long id,String number,String name,long feed,String group,String tvg,
+                String alias,String logo,List<String> streams) {
+            this(id,number,name,feed,group,tvg,alias,logo,streams,name);
+        }
+
+        Channel(long id, String number, String name) {
+            this(id, number, name, 0, "", "", "", "", java.util.Collections.emptyList());
+        }
+
+        boolean iptv() { return feed != 0; }
+
+        @Override public String toString() { return label(); }
+
         String guideKey() {
-            return id + ":" + name;
+            return iptv() ? "iptv:" + id : id + ":" + originalName;
         }
 
         String label() {

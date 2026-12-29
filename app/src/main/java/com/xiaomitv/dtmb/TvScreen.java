@@ -33,6 +33,8 @@ final class TvScreen {
     interface Actions {
         void select(Channel channel);
         void filter();
+        void browse();
+        String groupLabel();
         void openGuide();
         void options();
         void openHelp();
@@ -63,6 +65,7 @@ final class TvScreen {
     private enum Layer { CHANNELS, GUIDE, OPTIONS }
 
     final TvView video;
+    final androidx.media3.ui.PlayerView stream;
     final PlaybackClock clock;
 
     private final Activity activity;
@@ -80,6 +83,8 @@ final class TvScreen {
     private List<Option> optionItems = Collections.emptyList();
     private View sidebarFocus;
     private int optionSelection;
+    private int parentSelection;
+    private final TextView optTitle, optSub;
 
     TvScreen(Activity activity, Handler handler, Actions actions, ChannelPreviews previews,
              SharedPreferences preferences, ProgramReminders reminders) {
@@ -92,6 +97,13 @@ final class TvScreen {
         video = new TvView(activity);
         video.setFocusable(false);
         root.addView(video, new FrameLayout.LayoutParams(-1, -1));
+
+        stream = new androidx.media3.ui.PlayerView(activity);
+        stream.setUseController(false);
+        stream.setFocusable(false);
+        stream.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        stream.setVisibility(View.GONE);
+        root.addView(stream, new FrameLayout.LayoutParams(-1, -1));
 
         transition = new View(activity);
         transition.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -123,12 +135,12 @@ final class TvScreen {
         options.setBackground(optionsDrawerSurface());
         options.setPadding(style.dp(24), style.dp(22), style.dp(24), style.dp(20));
 
-        TextView optTitle = style.text(22, TvStyle.TEXT, true);
+        optTitle = style.text(22, TvStyle.TEXT, true);
         optTitle.setText(R.string.options_title);
         style.setLeadingIcon(optTitle, R.drawable.ic_settings, 20);
         options.addView(optTitle);
 
-        TextView optSub = style.text(13, TvStyle.MUTED, false);
+        optSub = style.text(13, TvStyle.MUTED, false);
         optSub.setText(R.string.options_subtitle);
         optSub.setPadding(0, style.dp(4), 0, style.dp(12));
         options.addView(optSub);
@@ -204,12 +216,26 @@ final class TvScreen {
     }
 
     void showOptions(List<Option> items) {
+        optionsHeading(false);
         boolean opened = push(Layer.OPTIONS);
         updateOptions(items);
         if (opened) {
             optionSelection = 0;
             focusOptions();
         }
+    }
+
+    private void optionsHeading(boolean more) {
+        optTitle.setText(more ? R.string.option_more : R.string.options_title);
+        optSub.setVisibility(more ? View.GONE : View.VISIBLE);
+    }
+
+    void replaceOptions(List<Option> items, boolean more) {
+        if (more) parentSelection = optionsList.getSelectedItemPosition();
+        optionsHeading(more);
+        updateOptions(items);
+        optionSelection = more ? 0 : parentSelection;
+        focusOptions();
     }
 
     void updateOptions(List<Option> items) {

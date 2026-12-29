@@ -46,6 +46,8 @@ final class ChannelSidebar {
         }
     };
     private boolean showingFavorites;
+    private int windowStart;
+    private static final int CARD_WINDOW = 15;
 
     // 中部横向电视频道走马灯 (图 2 底部横向频道卡片)
     private final HorizontalScrollView scroll;
@@ -93,6 +95,8 @@ final class ChannelSidebar {
         helpBtn = style.capsuleButton(context.getString(R.string.sidebar_help), R.drawable.ic_help, actions::openHelp);
 
         addCapsule(controlsRow, filterBtn);
+        Button browse = style.capsuleButton(context.getString(R.string.ip_browse), R.drawable.ic_channels, actions::browse);
+        addCapsule(controlsRow, browse);
         addCapsule(controlsRow, guideBtn);
         addCapsule(controlsRow, optionsBtn);
         addCapsule(controlsRow, helpBtn);
@@ -159,6 +163,7 @@ final class ChannelSidebar {
             return false;
         };
         filterBtn.setOnKeyListener(topRowDownListener);
+        browse.setOnKeyListener(topRowDownListener);
         guideBtn.setOnKeyListener(topRowDownListener);
         optionsBtn.setOnKeyListener(topRowDownListener);
         helpBtn.setOnKeyListener(topRowDownListener);
@@ -219,7 +224,10 @@ final class ChannelSidebar {
         this.playingId = playingId;
         this.nowPlaying = nowPlaying;
 
-        filterBtn.setText(onlyFavorites ? R.string.sidebar_filter_favorites : R.string.sidebar_filter_all);
+        filterBtn.setText(actions.groupLabel());
+        filterBtn.setMaxWidth(style.dp(165));
+        filterBtn.setSingleLine();
+        filterBtn.setEllipsize(android.text.TextUtils.TruncateAt.END);
         if (showingFavorites != onlyFavorites) {
             showingFavorites = onlyFavorites;
             style.setLeadingIcon(filterBtn,
@@ -242,7 +250,11 @@ final class ChannelSidebar {
         emptyContainer.setVisibility(channels.isEmpty() ? View.VISIBLE : View.GONE);
         scroll.setVisibility(channels.isEmpty() ? View.GONE : View.VISIBLE);
 
-        buildCards();
+        int target = 0;
+        for (int i = 0; i < channels.size(); i++) {
+            if (channels.get(i).id() == focusId) { target = i; break; }
+        }
+        buildCards(target);
         if (channels.isEmpty()) {
             // 空状态按钮出现或原本聚焦于内容区时，自动引导焦点至主操作按钮
             if (showAction && (cardHadFocus || actionHadFocus || (!actionWasVisible && sidebarHasFocus))) {
@@ -255,14 +267,15 @@ final class ChannelSidebar {
         }
     }
 
-    private void buildCards() {
+    private void buildCards(int center) {
+        windowStart = Math.max(0, Math.min(center - CARD_WINDOW / 2, channels.size() - CARD_WINDOW));
         cardsContainer.removeAllViews();
         if (channels.isEmpty()) return;
 
         int cardWidth = style.dp(196);
         int cardHeight = style.dp(102);
 
-        for (int i = 0; i < channels.size(); i++) {
+        for (int i = windowStart; i < Math.min(channels.size(), windowStart + CARD_WINDOW); i++) {
             Channel channel = channels.get(i);
             Program program = nowPlaying.apply(channel);
             boolean isCurrentPlaying = (playingId == channel.id());
@@ -284,7 +297,7 @@ final class ChannelSidebar {
             // 电台序号：不固定 3 位，有数字直接用数字
             String numStr = channel.number().isEmpty() ? String.valueOf(channel.id()) : channel.number();
             TextView numBadge = style.text(12, 0xffa0a4b5, true);
-            numBadge.setText(numStr);
+            numBadge.setText(favorites.contains(Long.toString(channel.id())) ? "★ " + numStr : numStr);
             numBadge.setPadding(style.dp(6), style.dp(1), style.dp(6), style.dp(2));
             numBadge.setBackground(style.surface(0x33ffffff, 6, Color.TRANSPARENT));
             topRow.addView(numBadge);
@@ -334,7 +347,8 @@ final class ChannelSidebar {
                 timeView.setText(timeFormat.format(new Date(program.start())) + " ~ "
                         + timeFormat.format(new Date(program.end())));
             } else {
-                timeView.setText(R.string.sidebar_current_slot);
+                if (channel.iptv()) timeView.setText("IPTV");
+                else timeView.setText(R.string.sidebar_current_slot);
             }
             LinearLayout details = new LinearLayout(context);
             details.setGravity(Gravity.CENTER_VERTICAL);
@@ -350,13 +364,15 @@ final class ChannelSidebar {
             if (program != null) {
                 progView.setText(program.title());
             } else {
-                progView.setText(isCurrentPlaying ? R.string.sidebar_on_air : R.string.sidebar_no_program);
+                if (channel.iptv()) progView.setText(channel.group().isEmpty() ? channel.name() : channel.group());
+                else progView.setText(isCurrentPlaying ? R.string.sidebar_on_air : R.string.sidebar_no_program);
             }
             labels.addView(progView);
-            android.graphics.Bitmap image = previews.get(channel);
-            if (image != null) {
+            android.graphics.Bitmap image = channel.logo().startsWith("local:") ? null : previews.get(channel);
+            if (image != null || !channel.logo().isEmpty()) {
                 android.widget.ImageView thumbnail = new android.widget.ImageView(context);
-                thumbnail.setImageBitmap(image);
+                if (image != null) thumbnail.setImageBitmap(image);
+                else previews.loadLogo(channel,thumbnail);
                 thumbnail.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(style.dp(56), style.dp(32));
                 size.leftMargin = style.dp(6);
@@ -420,7 +436,10 @@ final class ChannelSidebar {
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             boolean right = keyCode == KeyEvent.KEYCODE_DPAD_RIGHT;
             boolean rtl = cardsContainer.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-            View next = cardsContainer.getChildAt(cardIndex + (right == rtl ? -1 : 1));
+            int index = cardIndex + (right == rtl ? -1 : 1);
+            if (index < 0 || index >= channels.size()) return true;
+            if (index < windowStart || index >= windowStart + CARD_WINDOW) buildCards(index);
+            View next = cardsContainer.getChildAt(index - windowStart);
             // 滚动容器会在相邻卡片超出可见范围时将它移入视野。
             if (next != null) next.requestFocus(right ? View.FOCUS_RIGHT : View.FOCUS_LEFT);
         }
@@ -465,7 +484,8 @@ final class ChannelSidebar {
             }
             if (id == playingId) targetIndex = i;
         }
-        View card = cardsContainer.getChildAt(targetIndex);
+        if (targetIndex < windowStart || targetIndex >= windowStart + CARD_WINDOW) buildCards(targetIndex);
+        View card = cardsContainer.getChildAt(targetIndex - windowStart);
         if (card == null || !card.requestFocus()) return false;
         selectedId = channels.get(targetIndex).id();
         return true;

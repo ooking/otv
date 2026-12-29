@@ -39,7 +39,8 @@ final class ChannelManageDialog extends Dialog {
     private final List<Channel> channels = new ArrayList<>();
     private final Set<String> hidden = new HashSet<>();
     private final Set<String> favorites = new HashSet<>();
-    private final long currentPlayingId;
+    private long currentPlayingId;
+    private AlertDialog actionMenu;
 
     private final ChannelAdapter adapter;
     private final ListView listView;
@@ -206,6 +207,30 @@ final class ChannelManageDialog extends Dialog {
         restoreHiddenBtn.setVisibility(hiddenCount > 0 ? View.VISIBLE : View.GONE);
     }
 
+    // Phone edits and subscription refreshes may reorder the list while this dialog is open.
+    void sync(List<Channel> updated, Set<String> hiddenIds, Set<String> favoriteIds, long playing) {
+        if (actionMenu != null) actionMenu.dismiss();
+        if (updated.isEmpty()) { dismiss(); return; }
+        int position = listView.getSelectedItemPosition();
+        long focused = position >= 0 && position < channels.size() ? channels.get(position).id() : playing;
+        currentPlayingId = playing;
+        channels.clear();
+        channels.addAll(updated);
+        hidden.clear();
+        hidden.addAll(hiddenIds);
+        favorites.clear();
+        favorites.addAll(favoriteIds);
+        adapter.notifyDataSetChanged();
+        updateSubtitle();
+        for (int i=0; i<channels.size(); i++) {
+            if (channels.get(i).id() == focused) {
+                listView.setSelection(i);
+                return;
+            }
+        }
+        listView.setSelection(Math.max(0, Math.min(position, channels.size()-1)));
+    }
+
     private void notifyChange() {
         adapter.notifyDataSetChanged();
         updateSubtitle();
@@ -313,7 +338,7 @@ final class ChannelManageDialog extends Dialog {
         actions.add(() -> toggleFavorite(position));
 
         String[] itemArray = items.toArray(new String[0]);
-        new AlertDialog.Builder(ctx)
+        actionMenu = new AlertDialog.Builder(ctx)
                 .setTitle(c.label())
                 .setItems(itemArray, (dialog, which) -> actions.get(which).run())
                 .setNegativeButton(R.string.action_back, null)

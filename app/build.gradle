@@ -84,3 +84,34 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    implementation 'androidx.media3:media3-exoplayer:1.5.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
+    implementation 'androidx.media3:media3-datasource-okhttp:1.5.1'
+    implementation 'androidx.media3:media3-ui:1.5.1'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.squareup.okhttp3:okhttp-tls:4.12.0'
+    implementation 'com.google.zxing:core:3.5.3'
+}
+
+android {
+    buildFeatures { aidl true }
+    ndkVersion '27.2.12479018'
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('mihomo/assets'))
+    sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('mihomo/jni'))
+}
+
+// Build from pinned source, never download or execute a core from a subscription.
+def buildCore = tasks.register('buildMihomo', Exec) {
+    inputs.dir(rootProject.file('native/otv'))
+    inputs.file(rootProject.file('shell/build-mihomo.sh'))
+    outputs.dir(layout.buildDirectory.dir('mihomo/jni'))
+    outputs.dir(layout.buildDirectory.dir('mihomo/assets'))
+    doFirst {
+        commandLine 'bash', rootProject.file('shell/build-mihomo.sh'),
+                new File(android.sdkDirectory, "ndk/${android.ndkVersion}"),
+                layout.buildDirectory.dir('mihomo').get().asFile
+    }
+}
+tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn buildCore }

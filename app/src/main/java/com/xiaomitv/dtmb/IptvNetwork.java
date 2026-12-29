@@ -1,0 +1,261 @@
+package com.xiaomitv.dtmb;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.ServiceConnection;
+import android.content.SharedPreferences;
+import android.os.IBinder;
+import android.os.SystemClock;
+
+import org.json.JSONArray;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import okhttp3.Dns;
+import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+
+final class IptvNetwork {
+    static final String AUTO = "auto", DIRECT = "direct", PROXY = "proxy";
+    static final int MAX_PROFILE = 384 * 1024;
+    private final Context context;
+    final RouteHistory history;
+    private final SharedPreferences prefs;
+    private final OkHttpClient base = new OkHttpClient.Builder()
+            .connectTimeout(7, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
+            .proxy(Proxy.NO_PROXY).followSslRedirects(false)
+            .dns(host -> {
+                List<InetAddress> addresses = Dns.SYSTEM.lookup(host);
+                for (InetAddress ip : addresses) checkAddress(ip);
+                return addresses;
+            }).build();
+    private volatile List<IptvStore.Feed> feeds = Collections.emptyList();
+    private volatile Binding binding;
+    private final Object transfers = new Object();
+    private volatile long lastUse;
+    private boolean closed;
+
+    IptvNetwork(Context context, SharedPreferences prefs) {
+        this.context = context.getApplicationContext();
+        this.prefs = prefs;
+        history = new RouteHistory(prefs);
+    }
+
+    private static void checkAddress(InetAddress address) throws UnknownHostException {
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+                || address.isSiteLocalAddress() || address.isMulticastAddress()
+                || (address.getAddress().length == 16 && (address.getAddress()[0] & 254) == 252))
+            throw new UnknownHostException();
+    }
+
+    static final class InsecureRedirect extends IOException {}
+
+    static void checkUrl(HttpUrl url, boolean http) throws IOException {
+        if (url == null || (!url.isHttps() && !http) || !url.username().isEmpty()
+                || !url.password().isEmpty()) throw new IOException();
+        String host = url.host();
+        if (host.contains(":") || host.matches("[0-9.]+")) checkAddress(InetAddress.getByName(host));
+        else if (!host.contains(".") || host.endsWith(".local") || host.endsWith(".localhost"))
+            throw new UnknownHostException();
+    }
+
+    void setFeeds(List<IptvStore.Feed> feeds) { this.feeds = feeds; }
+
+    IptvStore.Feed activeProfile() {
+        long active = prefs.getLong("proxy_profile", 0);
+        for (IptvStore.Feed f : feeds) if (f.proxy() && f.id() == active && f.enabled()) return f;
+        return null;
+    }
+
+    boolean enabled() { return prefs.getBoolean("proxy_enabled", false) && activeProfile() != null; }
+
+    String policy(long feed, long channel) {
+        String global = prefs.getString("route_default", AUTO);
+        String source = prefs.getString("route_feed_" + feed, global);
+        return channel == 0 ? source : prefs.getString("route_channel_" + channel, source);
+    }
+
+    static String node(IptvStore.Feed profile, String name) {
+        return "node:" + profile.id() + ":" + name;
+    }
+
+    List<String> routes(long feed, long channel) {
+        String policy = policy(feed, channel);
+        if (!AUTO.equals(policy) && !PROXY.equals(policy)) return Collections.singletonList(policy);
+        List<String> result = new ArrayList<>();
+        if (AUTO.equals(policy)) result.add(DIRECT);
+        IptvStore.Feed profile = activeProfile();
+        if (enabled() && profile != null) {
+            String last = prefs.getString("last_route_" + channel, "");
+            List<String> ranked = history.order(profile, channel);
+            if (!ranked.isEmpty() && ranked.get(0).equals(last)) result.add(0,last);
+            for (String route : ranked) {
+                if (!result.contains(route)) result.add(route);
+                if (result.size() >= 3) break;
+            }
+        }
+        if (result.isEmpty()) result.add(PROXY); // fail closed
+        return result;
+    }
+
+    static String label(String route) {
+        return route.startsWith("node:") ? route.substring(route.indexOf(':', 5) + 1) : route;
+    }
+
+    private static final class Binding implements ServiceConnection {
+        final CountDownLatch ready = new CountDownLatch(1);
+        volatile IMihomo api;
+        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+            api = IMihomo.Stub.asInterface(binder);
+            ready.countDown();
+        }
+        @Override public void onServiceDisconnected(ComponentName name) { api = null; }
+        @Override public void onBindingDied(ComponentName name) { api = null; ready.countDown(); }
+    }
+
+    private IMihomo service() throws Exception {
+        Binding current;
+        synchronized (this) {
+            if (closed) throw new IOException();
+            lastUse = SystemClock.elapsedRealtime();
+            if (binding != null && binding.ready.getCount() == 0 && binding.api == null) release();
+            if (binding == null) {
+                current = new Binding();
+                if (!context.bindService(new Intent(context, MihomoService.class), current,
+                        Context.BIND_AUTO_CREATE)) throw new IOException();
+                binding = current;
+            } else current = binding;
+        }
+        if (!current.ready.await(5, TimeUnit.SECONDS) || current.api == null) throw new IOException();
+        return current.api;
+    }
+
+    synchronized void releaseIdle() {
+        if (SystemClock.elapsedRealtime() - lastUse > 60000) release();
+    }
+
+    synchronized void close() {
+        closed = true;
+        release();
+    }
+
+    private synchronized void release() {
+        if (binding != null) context.unbindService(binding);
+        binding = null;
+    }
+
+    JSONArray nodes(byte[] profile) throws Exception {
+        byte[] response;
+        synchronized (transfers) { response = service().nodes(profile); }
+        if (response == null) throw new IOException();
+        JSONArray nodes = new JSONArray(new String(response, StandardCharsets.UTF_8));
+        if (nodes.length() == 0) throw new IOException();
+        return nodes;
+    }
+
+    private record Endpoint(int port, String auth) {
+        @Override public String toString() { return "OTV loopback"; }
+    }
+
+    private Endpoint endpoint(String route) throws Exception {
+        byte[] response;
+        if (DIRECT.equals(route)) {
+            response = service().open(new byte[]{0}, "http-direct");
+        } else {
+            IptvStore.Feed profile = activeProfile();
+            String name = label(route);
+            if (!enabled() || profile == null || !route.equals(node(profile,name))
+                    || !profile.nodes().contains(name)) throw new IOException();
+            synchronized (transfers) { response = service().open(profile.data(),name); }
+        }
+        if (response == null) throw new IOException();
+        JSONArray result = new JSONArray(new String(response, StandardCharsets.UTF_8));
+        return new Endpoint(result.getInt(0),result.getString(1));
+    }
+
+    OkHttpClient client(String route, boolean http) throws Exception {
+        boolean direct = DIRECT.equals(route);
+        Endpoint local = direct && !http ? null : endpoint(route);
+        OkHttpClient.Builder builder = base.newBuilder().followRedirects(false);
+        if (local != null) {
+            builder.dns(host -> {
+                if ("127.0.0.1".equals(host))
+                    return Collections.singletonList(InetAddress.getByAddress(new byte[]{127,0,0,1}));
+                if (!direct) throw new UnknownHostException();
+                return base.dns().lookup(host);
+            });
+            if (!direct) {
+                Proxy proxy = new Proxy(Proxy.Type.HTTP,new InetSocketAddress("127.0.0.1",local.port()));
+                builder.proxy(proxy).proxyAuthenticator((connection,challenge) -> {
+                    if (challenge.request().header("Proxy-Authorization") != null) return null;
+                    return challenge.request().newBuilder().header("Proxy-Authorization",local.auth()).build();
+                });
+            }
+        }
+        return builder.addInterceptor(chain -> {
+            Request request = chain.request();
+            for (int redirects = 0; redirects <= 5; redirects++) {
+                checkUrl(request.url(),http);
+                Request wire = request;
+                if (!request.url().isHttps()) {
+                    if (local == null || !http) throw new IOException();
+                    wire = request.newBuilder().url("http://127.0.0.1:" + local.port() + "/")
+                            .header("X-Otv-Target",request.url().toString())
+                            .header("Proxy-Authorization",local.auth()).build();
+                }
+                Response response = chain.proceed(wire).newBuilder().request(request).build();
+                String location = response.header("Location");
+                if (!response.isRedirect() || location == null) return response;
+                response.close();
+                HttpUrl next = request.url().resolve(location);
+                if (next != null && request.url().isHttps() && !next.isHttps()) throw new InsecureRedirect();
+                checkUrl(next,http);
+                request = request.newBuilder().url(next).removeHeader("Authorization")
+                        .removeHeader("Cookie").removeHeader("Proxy-Authorization").build();
+            }
+            throw new IOException();
+        }).build();
+    }
+
+    record Download(byte[] data, HttpUrl base) {}
+
+    Download download(String address, int limit, List<String> routes, boolean profile) throws Exception {
+        for (String route : routes) {
+            try {
+                OkHttpClient client = client(route, false).newBuilder().callTimeout(25, TimeUnit.SECONDS).build();
+                Request request = new Request.Builder().url(address)
+                        .header("User-Agent", profile ? "mihomo/1.19.15" : "OTV/1").build();
+                try (Response response = client.newCall(request).execute()) {
+                    if (!response.isSuccessful() || response.body() == null) throw new IOException();
+                    return new Download(bytes(response.body().byteStream(), limit), response.request().url());
+                }
+            } catch (Exception failure) {
+                if (Thread.currentThread().isInterrupted() || failure instanceof InterruptedException) throw failure;
+            }
+        }
+        throw new IOException();
+    }
+
+    static byte[] bytes(InputStream in, int limit) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[16384];
+        for (int count; (count = in.read(buffer)) != -1;) {
+            if (out.size() + count > limit) throw new IOException();
+            out.write(buffer, 0, count);
+        }
+        return out.toByteArray();
+    }
+}

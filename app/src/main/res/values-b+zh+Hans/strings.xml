@@ -63,12 +63,12 @@
     <string name="option_about">关于 OTV</string>
 
     <!-- 关于 OTV -->
-    <string name="about_tagline">专为小米 Android TV 打造的现代化地面数字电视（DTMB）播放器</string>
+    <string name="about_tagline">适用于 Android TV 的地面电视和 IPTV 播放器</string>
     <string name="about_label_version">当前版本</string>
     <string name="about_label_build_date">编译日期</string>
     <string name="about_label_github">项目主页</string>
     <string name="about_label_license">开源协议</string>
-    <string name="about_value_license">MIT License</string>
+    <string name="about_value_license">OTV · MIT  /  Mihomo · GPLv3</string>
     <string name="about_label_platform">技术架构</string>
     <string name="about_value_platform">Android TV Input Framework (TIF) · DTMB</string>
     <string name="about_label_features">核心特性</string>

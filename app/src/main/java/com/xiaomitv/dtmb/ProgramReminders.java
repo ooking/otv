@@ -87,6 +87,19 @@ final class ProgramReminders {
         return activity.getString(R.string.reminder_count, schedule.size());
     }
 
+    List<Reminder> pending() { return schedule.ordered(); }
+
+    void cancel(java.util.Set<Key> keys) {
+        boolean changed = false;
+        for (Reminder r : schedule.ordered()) {
+            if (keys.contains(r.key())) changed |= schedule.remove(r);
+        }
+        if (changed) {
+            save();
+            watching(playingId);
+        }
+    }
+
     void manage() {
         List<Reminder> rows = schedule.ordered();
         AlertDialog.Builder builder = new AlertDialog.Builder(activity).setTitle(R.string.option_reminders)

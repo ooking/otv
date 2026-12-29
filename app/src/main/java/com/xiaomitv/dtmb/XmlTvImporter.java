@@ -64,19 +64,38 @@ final class XmlTvImporter {
         }
     }
 
-    private static Map<String, List<Program>> read(InputStream source, List<Channel> channels,
+    static Map<String, List<Program>> read(InputStream source, List<Channel> channels,
                                                    long now, boolean hongKongFeed) throws IOException, XmlPullParserException {
+        return read(source,channels,now,hongKongFeed,0,java.util.Collections.emptyMap());
+    }
+
+    static Map<String,List<Program>> read(InputStream source,List<Channel> channels,long now,
+            boolean hongKongFeed,int shiftMinutes,Map<String,?> prefs) throws IOException, XmlPullParserException {
+        long shift = shiftMinutes * 60000L;
         Map<String, String> names = new HashMap<>();
         Set<String> ambiguousNames = new HashSet<>();
+        Map<String, String> feedChannels = new HashMap<>();
+        Set<String> duplicateIds = new HashSet<>();
+        Map<String,List<String>> overrides = new HashMap<>();
         for (Channel channel : channels) {
-            String name = normalize(channel.name());
+            if (prefs.get("xml_id_" + channel.id()) instanceof String manual && !manual.isEmpty()) {
+                // Simulcasts in different subscriptions may explicitly share the same programme data.
+                overrides.computeIfAbsent(manual,ignored -> new ArrayList<>()).add(channel.guideKey());
+                continue;
+            }
+            if (!channel.tvg().isEmpty() && feedChannels.put(channel.tvg(), channel.guideKey()) != null)
+                duplicateIds.add(channel.tvg());
+            String alias = normalize(channel.alias());
+            if (!alias.isEmpty() && !alias.equals(normalize(channel.originalName()))
+                    && names.put(alias, channel.guideKey()) != null) ambiguousNames.add(alias);
+            String name = normalize(channel.originalName());
             if (name.isEmpty()) continue;
             String previous = names.put(name, channel.guideKey());
             if (previous != null) ambiguousNames.add(name);
         }
         for (String name : ambiguousNames) names.remove(name);
 
-        Map<String, String> feedChannels = new HashMap<>();
+        for (String id : duplicateIds) feedChannels.remove(id);
         Map<String, List<Program>> result = new HashMap<>();
 
         try (BufferedInputStream buffer = new BufferedInputStream(source)) {
@@ -101,18 +120,28 @@ final class XmlTvImporter {
                         String key = readChannel(parser, names);
                         if (id != null && key != null) feedChannels.putIfAbsent(id, key);
                     } else if ("programme".equals(parser.getName())) {
-                        String key = feedChannels.get(parser.getAttributeValue(null, "channel"));
-                        if (key == null) continue;
+                        String id = parser.getAttributeValue(null, "channel");
+                        List<String> mapped = overrides.get(id);
+                        String key = feedChannels.get(id);
+                        if (mapped == null && key == null) continue;
                         long start = time(parser.getAttributeValue(null, "start"), hongKongFeed);
                         long end = time(parser.getAttributeValue(null, "stop"), hongKongFeed);
-                        if (start == Long.MIN_VALUE || !GuideCache.inWindow(start, end, now)) continue;
+                        if (start == Long.MIN_VALUE || end == Long.MIN_VALUE) continue;
+                        start += shift;
+                        end += shift;
+                        if (!GuideCache.inWindow(start, end, now)) continue;
                         Program program = readProgram(parser, start, end);
                         if (program.title().isEmpty()) continue;
-                        if (++matchedPrograms > MAX_MATCHED_PROGRAMS) {
+                        matchedPrograms += mapped == null ? 1 : mapped.size();
+                        if (matchedPrograms > MAX_MATCHED_PROGRAMS) {
                             throw new IOException("Too many matched XMLTV programmes");
                         }
-                        result.computeIfAbsent(key, ignored -> new ArrayList<>())
-                                .add(program);
+                        if (mapped == null) {
+                            result.computeIfAbsent(key, ignored -> new ArrayList<>()).add(program);
+                        } else {
+                            for (String target : mapped)
+                                result.computeIfAbsent(target, ignored -> new ArrayList<>()).add(program);
+                        }
                     }
                 }
             }

@@ -17,7 +17,7 @@ final class ReminderSchedule {
 
     record Reminder(Key key, String channelName, String title, long end, long notifyAt) {
         boolean matches(Channel channel) {
-            return channel.id() == key.channelId() && channel.name().equals(channelName);
+            return channel.id() == key.channelId() && channel.originalName().equals(channelName);
         }
 
         long expiresAt() {
@@ -37,7 +37,7 @@ final class ReminderSchedule {
         Key key = new Key(channel.id(), program.start());
         // A reminder set in the final minute should not fire while closing the details dialog.
         long early = program.start() - LEAD;
-        restore(new Reminder(key, channel.name(), program.title(), program.end(),
+        restore(new Reminder(key, channel.originalName(), program.title(), program.end(),
                 early > now ? early : program.start()));
         return true;
     }

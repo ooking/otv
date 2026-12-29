@@ -1,0 +1,43 @@
+.segments {display:flex;gap:2px;border-radius:10px;background:var(--fill);padding:3px;margin:12px 0}
+.segments button {flex:1;min-height:33px;font-size:14px;font-weight:550;border:0;background:none;border-radius:8px}
+.segments .active {background:var(--card);box-shadow:0 1px 4px #0002}
+.playing {background:linear-gradient(140deg,#263956,#122133 85%);color:#fff;border-radius:20px;padding:20px;box-shadow:0 5px 12px #0a326318}
+.playing h2 {font-size:26px;color:inherit;margin:9px 0 2px;font-weight:650;overflow-wrap:anywhere}
+.playing .live {letter-spacing:.04em;color:#8aead0;font-size:13px;font-weight:600}
+.playing p {font-size:15px;margin:6px 0;color:#d7e4f8;overflow-wrap:anywhere}
+.playing progress,.stats progress {width:100%;accent-color:#378ff7;border:0;height:6px;border-radius:5px;display:block;margin:12px 0;background:#809ec555;overflow:hidden}
+progress::-webkit-progress-bar {background:transparent}
+progress::-webkit-progress-value {background:#378ff7;border-radius:6px}
+.playing progress::-webkit-progress-value {background:#72e7ce}
+.remote {display:flex;gap:9px;margin-top:18px}
+.remote button {border:0;background:#ffffff21;border-radius:12px;min-height:46px;flex:1;color:#fff;font-weight:500;font-size:15px}
+.remote button:active {background:#ffffff55}
+.quick {display:flex;overflow:auto;gap:10px;padding:1px}
+.quick button {flex:none;background:var(--card);border:none;padding:13px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:12px;text-align:left}
+.quick small {display:block;color:var(--secondary);font-size:12px;margin-bottom:4px}
+.actions {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 4px}
+.actions .link {font-size:15px}
+.agrid .atile[aria-pressed=true] .tpic {outline:3px solid var(--tint);outline-offset:2px}
+.agrid .atile[aria-pressed=true] .tpic::after {content:"✓";background:var(--tint);color:white;position:absolute;right:2px;top:2px;width:20px;height:20px;border-radius:50%;font-size:14px}
+.stats {display:block}
+.stats progress {height:8px;margin:8px 0 1px;background:var(--fill)}
+.stats .val {float:right;font-size:14px}
+.report {background:var(--card);color:var(--label);border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 ui-monospace,monospace;padding:14px;user-select:text}
+.sheet .sheet-head {position:sticky;top:-8px;padding:6px 0;z-index:3;background:var(--sheet)}
+.sheet .foot + .list,.list + .list {margin-top:14px}
+.sheet .item input[type=number] {width:80px}
+.item input[type=file] {display:block;width:100%;margin:10px 0}
+#content .list .item .val {font-size:15px}
+#content .item .val.marked {color:var(--tint)}
+.empty {text-align:center;padding:30px 0}
+@media(min-width:900px) {.sheet .sheet-head{top:-18px}}
+
+.probe-progress {margin:12px 0 16px;padding:16px;border-radius:14px;background:var(--card)}
+.probe-status {white-space:pre-line;line-height:1.6;font-size:15px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.probe-progress progress {display:block;width:100%;height:7px;margin-top:12px;accent-color:var(--tint)}
+.probe-ok .val {color:#14784c}
+.probe-unknown .val {color:#a36000}
+.probe-failed .val {color:var(--danger)}
+.item .sub.probe-last {color:var(--tint);font-variant-numeric:tabular-nums}
+#sheet-body .list + .probe-results {margin-top:12px}
+@media(prefers-color-scheme:dark) {.probe-ok .val{color:#5bd794}.probe-unknown .val{color:#ffbd58}}
