@@ -65,21 +65,23 @@ function home(data,passive=false) {
     }
     state.current=data.id||'';
     const card=el('div','playing'), p=data.program;
-    card.append(el('div','live',data.id ? (data.playing?'● 正在播放':'当前频道')+'  ·  '+(data.iptv?'IPTV':'DTMB') : 'OTV'),
+    card.append(el('div','live',data.youtube ? (data.playing?'● 正在播放':'已暂停')+'  ·  YouTube' : data.id ? (data.playing?'● 正在播放':'当前频道')+'  ·  '+(data.iptv?'IPTV':'DTMB') : 'OTV'),
         el('h2','',data.label||'还没有可播放的频道'));
     if (p) card.append(el('p','',p.title),meter(data.now-p.start,p.end-p.start),
         el('p','',timeText(p.start)+' – '+timeText(p.end)+(data.next?'   下一档 · '+data.next:'')));
     const controls=el('div','remote');
-    for (const [key,text] of data.id
+    for (const [key,text] of data.youtube && !data.id ? [['youtubeTV','返回电视']] : data.id
         ? [['previous','‹ 上一台'], data.panel ? ['back','收起菜单'] : ['guide','电视节目表'], ['next','下一台']]
         : [['add','添加 IPTV 订阅'], ['proxy','配置 Clash 代理']]) {
         const b=el('button','',text);
         b.type = 'button';
-        b.onclick=()=>key==='add'?form(false):key==='proxy'?navigate('proxy'):remote(key);
+        b.onclick=()=>key==='youtubeTV'?task(async()=>{await api('youtube',{op:'tv'});home();})
+            :key==='add'?form(false):key==='proxy'?navigate('proxy'):remote(key);
         controls.append(b);
     }
     card.append(controls);
     const shortcuts=list(
+        row('YouTube','搜索视频、发送链接、管理播放队列',()=>navigate('youtube')),
         row('节目提醒','查看和取消已预约节目',()=>reminderList(),String(data.reminders.length)),
         row('频道管理','排序、收藏、隐藏与分组',()=>navigate('manage'),String(state.channels.length)),
         row('使用统计',null,()=>statistics()),
@@ -96,7 +98,7 @@ function home(data,passive=false) {
         for (const c of items.slice(0,24)) {
             const b=el('button','',c.name);
             b.type = 'button';
-            b.prepend(el('small','',c.number+'  ·  '+(c.feed==='0'?'DTMB':'IPTV')));
+            b.prepend(el('small','',c.number+'  ·  '+(c.youtube?'YouTube':c.feed==='0'?'DTMB':'IPTV')));
             b.onclick=()=>remote('select',c.id,c.name);
             belt.append(b);
         }

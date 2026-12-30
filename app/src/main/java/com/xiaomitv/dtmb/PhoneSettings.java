@@ -98,6 +98,8 @@ final class PhoneSettings {
         catch (Exception error) { result.completeExceptionally(error); return; }
         var active = catalog.network.activeProfile();
         boolean enabled = catalog.network.enabled();
+        boolean tubeProxy = catalog.network.tubeProxyEnabled();
+        String tubeRoute = catalog.network.tubePolicy();
         serializer.execute(() -> {
             try {
                 Map<String,?> saved = prefs.getAll();
@@ -128,7 +130,7 @@ final class PhoneSettings {
                     // IPTV IDs exceed the JS integer range. Keep IDs as strings in both directions.
                     String id = Long.toString(c.id());
                     tiles.put(new JSONObject().put("id",id).put("number",c.number()).put("name",c.name())
-                            .put("feed",Long.toString(c.feed())).put("group",c.group())
+                            .put("youtube",c.youtube()).put("feed",Long.toString(c.feed())).put("group",c.group())
                             .put("favorite",favorites.contains(id)).put("hidden",hidden.contains(id))
                             .put("original",c.originalName()).put("tvg",c.tvg()).put("xml",saved.get("xml_id_" + id))
                             .put("merged",saved.containsKey("merged_"+id)).put("art",saved.containsKey("art_"+id))
@@ -142,6 +144,7 @@ final class PhoneSettings {
                 result.complete(new JSONObject().put("device",Build.MODEL).put("options",options).put("feeds",sources)
                         .put("channels",tiles).put("groups",groups).put("nodes",nodes)
                         .put("current",playing == null ? "" : Long.toString(playing.id()))
+                        .put("tubeProxy",tubeProxy).put("tubeRoute",tubeRoute)
                         .put("enabled",enabled).put("route",prefs.getString("route_default",IptvNetwork.AUTO)));
             } catch (Exception failure) { result.completeExceptionally(failure); }
         });
@@ -184,12 +187,20 @@ final class PhoneSettings {
                 boolean deletingActive = "delete".equals(column) && catalog.network.activeProfile() == f;
                 catalog.change(f.id(),column,value,ok -> {
                     if (ok && deletingActive && prefs.getLong("proxy_profile",0) == f.id()) {
-                        prefs.edit().remove("proxy_profile").putBoolean("proxy_enabled",false).apply();
+                        prefs.edit().remove("proxy_profile").remove(IptvNetwork.TUBE_ROUTE)
+                                .putBoolean("proxy_enabled",false).apply();
+                        networkChanged.run();
                     }
                     finish.accept(ok);
                 });
             }
             case "proxy" -> {
+                if (!cmd.getBoolean("enabled") && catalog.network.activeProfile() == null) {
+                    prefs.edit().putBoolean("proxy_enabled",false).apply();
+                    networkChanged.run();
+                    finish.accept(true);
+                    return;
+                }
                 var f = feed(cmd);
                 require(f.proxy());
                 var editor = prefs.edit().putLong("proxy_profile",f.id())
@@ -197,11 +208,21 @@ final class PhoneSettings {
                 // A selected node must not silently fall back to a direct connection on profile change.
                 if (catalog.network.activeProfile() != f && prefs.getString("route_default","").startsWith("node:"))
                     editor.putString("route_default",IptvNetwork.PROXY);
+                if (catalog.network.activeProfile() != f && catalog.network.tubePolicy().startsWith("node:"))
+                    editor.putString(IptvNetwork.TUBE_ROUTE,IptvNetwork.PROXY);
                 editor.apply();
                 networkChanged.run();
                 finish.accept(true);
             }
             case "route" -> {
+                if (cmd.optBoolean("youtube")) {
+                    String next = cmd.getString("route");
+                    require(next.equals(IptvNetwork.PROXY) || next.startsWith("node:"));
+                    saveRoute(prefs.edit(),IptvNetwork.TUBE_ROUTE,next).apply();
+                    center.youtubeRouteChanged();
+                    finish.accept(true);
+                    return;
+                }
                 String key = "route_default";
                 Channel playing = current.get();
                 boolean reconnect = true;
@@ -304,7 +325,7 @@ final class PhoneSettings {
             editor.putInt("source_"+id,index);
         }
         if (cmd.has("route")) {
-            require(target.iptv());
+            require(target.iptv() && !target.youtube());
             saveRoute(editor,"route_channel_" + id,cmd.getString("route"));
         }
         editor.apply();

@@ -40,12 +40,14 @@ final class PhoneCenter {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile boolean closed;
     private IptvProbe probing;
+    private final TubePhone youtube;
 
     PhoneCenter(MainActivity activity,SharedPreferences prefs,TvScreen screen,ProgramGuide guide,
                 ProgramReminders reminders,UsageTracker usage,Playback broadcast,IptvPlayer internet,
                 IptvCatalog catalog,Supplier<List<Channel>> visible,Supplier<Channel> current,
                 IntConsumer step,Runnable refresh) {
         this.activity = activity;
+        youtube = new TubePhone(activity.youtubeController());
         this.prefs = prefs;
         this.screen = screen;
         this.guide = guide;
@@ -58,6 +60,11 @@ final class PhoneCenter {
         this.current = current;
         this.step = step;
         this.refresh = refresh;
+    }
+
+    void youtubeRouteChanged() {
+        activity.youtubeController().networkChanged();
+        refresh.run();
     }
 
     void close() {
@@ -89,14 +96,21 @@ final class PhoneCenter {
                  Runnable changed) throws Exception {
         String action = command.getString("action");
         switch (action) {
+            case "youtube" -> youtube.execute(command,result);
             case "live", "diagnostics", "remote" -> {
                 if (action.equals("remote")) {
                     switch (command.getString("key")) {
                         case "next" -> step.accept(1);
                         case "previous" -> step.accept(-1);
                         case "select" -> activity.select(find(visible.get(),command.getString("id")));
-                        case "guide" -> activity.openGuide();
-                        case "back" -> screen.hidePanels();
+                        case "guide" -> {
+                            if(activity.youtubeController().active())activity.youtubeController().television();
+                            activity.openGuide();
+                        }
+                        case "back" -> {
+                            if(activity.youtubeController().active())activity.youtubeController().back();
+                            else screen.hidePanels();
+                        }
                         default -> throw new IllegalArgumentException();
                     }
                 }
@@ -238,9 +252,14 @@ final class PhoneCenter {
         JSONObject value = new JSONObject().put("now",now).put("recent",prefs.getString("recent_channels",""))
                 .put("revision",activity.channelRevision()).put("panel",screen.panelOpen());
         Channel c = current.get();
-        if (c != null) {
+        TubeController tube = activity.youtubeController();
+        if (tube.watching()) {
+            value.put("label",tube.current().title()).put("youtube",true).put("playing",tube.playing())
+                    .put("panel",true);
+        } else if (c != null) {
             value.put("id",Long.toString(c.id())).put("label",c.label()).put("iptv",c.iptv());
-            value.put("playing",c.iptv() ? internet.playing() : broadcast.isPlaying());
+            value.put("youtube",c.youtube()).put("playing",c.youtube() ? tube.playing()
+                    : c.iptv() ? internet.playing() : broadcast.isPlaying());
             for (Program p : guide.schedule(c)) {
                 if (p.start()<=now && p.end()>now) value.put("program",program(c,p,false));
                 if (p.start()>now) { value.put("next",p.title()); break; }

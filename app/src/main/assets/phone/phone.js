@@ -3,7 +3,7 @@
 // 订阅链接和代理凭证永远不会包含在状态快照中。
 const $ = selector => document.querySelector(selector);
 const content = $('#content'), sheet = $('#sheet'), body = $('#sheet-body'), batchBar = $('#batch-bar');
-const tabs = {home:'首页', channels:'频道', manage:'频道管理', groups:'分组管理', guide:'节目表', feeds:'订阅', proxy:'订阅', settings:'设置'};
+const tabs = {youtube:'YouTube', home:'首页', channels:'频道', manage:'频道管理', groups:'分组管理', guide:'节目表', feeds:'订阅', proxy:'订阅', settings:'设置'};
 const policies = {auto:'自动选择', direct:'仅直连', proxy:'仅代理'};
 const [ticket, initial] = location.hash.slice(1).split('/');
 history.replaceState(null, '', '/');
@@ -278,7 +278,8 @@ function render() {
     for (const b of $('nav').children) b.setAttribute('aria-selected',String(b.dataset.tab===parent));
     if (tab !== 'manage') clearBatch();
     content.replaceChildren();
-    if (tab === 'home') home();
+    if (tab === 'youtube') youtubePage();
+    else if (tab === 'home') home();
     else if (tab === 'guide') programGuide();
     else if (tab === 'settings') settingsPage();
     else if (parent === 'channels') {
@@ -313,7 +314,7 @@ function routeName(value) {
     return policies[value] || state.nodes.find(n => n.value===value)?.name || '节点已不可用';
 }
 function routes(target,current,backFn) {
-    const options = {...policies};
+    const options = target.youtube ? {proxy:"Mihomo 自动选节点"} : {...policies};
     if (target.id) options[''] = '跟随上级';
     const pick = value => save(target.channel ? 'channel' : 'route',{...target,route:value});
     const search = el('input','search');
@@ -333,7 +334,7 @@ function routes(target,current,backFn) {
     fill();
     const parts = [
         list(...Object.entries(options).map(([k,v])=>choice(k,v))),
-        foot('自动选择会优先直连，失败时自动尝试可用节点；仅代理或指定节点不会回退直连。'),
+        foot(target.youtube ? '开启代理时，视频解析、播放、封面、字幕和搜索都走 Mihomo。关闭代理后，YouTube 自动改为直连。' : '自动选择会优先直连，失败时自动尝试可用节点；仅代理或指定节点不会回退直连。'),
         ...(state.nodes.length ? [title('指定节点（共 ' + state.nodes.length + ' 个）'),search,nodes] : [foot('添加 Clash 订阅后即可选择指定节点。')])
     ];
     if (backFn) subShow(backFn,'播放线路',null,null,...parts);
@@ -349,17 +350,17 @@ function feeds(proxy) {
         const top = el('div','proxy-hero-top');
         const info = el('div');
         info.append(
-            el('div','proxy-hero-title', state.enabled && active ? '代理已开启' : '代理未开启'),
+            el('div','proxy-hero-title', state.tubeProxy ? (active ? '代理已开启' : '代理已开启，缺少订阅') : '代理未开启'),
             el('div','proxy-hero-sub', active ? '当前订阅：' + active.name + '（' + active.count + ' 个节点）' : '请先在下方添加 Clash 订阅')
         );
         const sw = el('input','switch');
         sw.type = 'checkbox';
-        sw.checked = !!(state.enabled && active);
-        sw.disabled = !active;
+        sw.checked = !!state.tubeProxy;
+        sw.disabled = !active && !sw.checked;
         sw.setAttribute('aria-label','启用代理');
         sw.onchange = () => {
             const next = sw.checked;
-            quickSave('proxy',{id:active.id,enabled:next}, next ? '已开启代理' : '已关闭代理', () => { sw.checked = !next; });
+            quickSave('proxy',{id:active ? active.id : '',enabled:next}, next ? '已开启代理' : '已关闭代理', () => { sw.checked = !next; });
         };
         top.append(info, sw);
         hero.append(top);
@@ -646,7 +647,7 @@ function channelSettings(c,index) {
     ];
     if (c.merged) controls.push(list(row('拆分备用播放源',c.streams + ' 个播放地址',
         ()=>save('batch',{ids:[c.id],operation:'split'}),null,'tint')));
-    if (c.feed !== '0') controls.push(list(
+    if (!c.youtube && c.feed !== '0') controls.push(list(
         row(c.streams > 1 ? '比较全部播放源' : '检测播放源','按电视首选线路读取媒体数据',()=>probes.selected([c]),null,'tint'),
         row('播放线路',null,()=>routes({id:c.id,channel:true},c.route,reopen),routeName(c.route))
     ));
@@ -669,7 +670,7 @@ function updatePlayingTiles() {
         const current = c.id === state.current;
         if (tile.classList.contains('now') !== current) {
             tile.classList.toggle('now',current);
-            tile.querySelector('.corner').textContent = current ? '正在播放' : c.feed==='0' ? 'DTMB' : 'IPTV';
+            tile.querySelector('.corner').textContent = current ? '正在播放' : c.youtube ? 'YouTube' : c.feed==='0' ? 'DTMB' : 'IPTV';
         }
     }
 }
@@ -711,11 +712,11 @@ function renderBatchBar(visibleIds) {
                     const input = field('分组名称','','留空恢复原分组');
                     show('移动至分组','保存',()=>run('category',input.input.value),list(input.label));
                 }));
-                if (targets.length >= 2 && targets.length <= 12 && targets.every(c => !c.merged && c.feed===targets[0].feed)) {
+                if (targets.length >= 2 && targets.length <= 12 && targets.every(c => !c.youtube && !c.merged && c.feed===targets[0].feed)) {
                     rows.push(row('合并为备用源',null,()=>show('合并频道','确认合并',()=>run('merge'),
                         foot('保留「' + targets[0].name + '」，其余选中频道作为它的备用播放源，可在频道详情中随时拆分。'))));
                 }
-                rows.push(row('检测播放源','逐个检测所选频道的首选源',()=>probes.selected(targets),null,'tint'));
+                if (targets.every(c=>!c.youtube)) rows.push(row('检测播放源','逐个检测所选频道的首选源',()=>probes.selected(targets),null,'tint'));
             }
             show('批量操作（已选 ' + count + ' 个）',null,null,list(...rows),
                 foot('同一订阅的 2–12 个独立频道可合并为备用源，保留排序最前的频道。'));
@@ -752,6 +753,7 @@ function channels(editing) {
         ['favorite','收藏'],
         ...(editing ? [['hidden','已隐藏']] : []),
         ['0','DTMB'],
+        ...(state.channels.some(c=>c.youtube) ? [[state.channels.find(c=>c.youtube).feed,'YouTube']] : []),
         ...state.feeds.filter(f => !f.proxy && f.enabled).map(f => [f.id, f.name])
     ];
     if (!options.some(([key]) => key === filter)) filter = 'all';
@@ -885,7 +887,7 @@ function channels(editing) {
                 tile.type = 'button';
                 tile.dataset.index = String(index);
                 const face = el('span','tpic',c.number || c.name.slice(0,3));
-                face.append(el('span','corner',current ? '正在播放' : c.feed==='0' ? 'DTMB' : 'IPTV'));
+                face.append(el('span','corner',current ? '正在播放' : c.youtube ? 'YouTube' : c.feed==='0' ? 'DTMB' : 'IPTV'));
                 if (c.favorite) face.append(el('span','star','★'));
                 append(tile, face, el('span','n',c.name));
                 tile.onclick = () => remote('select', c.id, c.name);

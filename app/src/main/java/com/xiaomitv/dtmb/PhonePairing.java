@@ -335,6 +335,7 @@ final class PhonePairing {
     private String tabLabel(String tab) {
         if (tab == null) return "";
         return switch (tab) {
+            case "youtube" -> "YouTube";
             case "feeds", "add" -> activity.getString(R.string.ip_feeds);
             case "proxy", "clash" -> activity.getString(R.string.ip_proxy);
             case "manage" -> activity.getString(R.string.option_channel_manager);
@@ -351,7 +352,7 @@ final class PhonePairing {
         return code == null ? "------" : code;
     }
 
-    private static Bitmap qrCode(String url) throws Exception {
+    static Bitmap qrCode(String url) throws Exception {
         var code = new QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 420, 420);
         int[] pixels = new int[420 * 420];
         for (int i = 0; i < pixels.length; i++)

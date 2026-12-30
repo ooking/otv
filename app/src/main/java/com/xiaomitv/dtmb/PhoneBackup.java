@@ -30,7 +30,7 @@ final class PhoneBackup {
         Map<Long,String> sources = new HashMap<>(), result = new HashMap<>();
         for (var f : feeds) sources.put(f.id(),f.name());
         for (Channel c : channels) {
-            String key = c.iptv() ? "IPTV\n"+sources.get(c.feed())+"\n"+
+            String key = c.youtube() ? "YouTube\n"+c.alias() : c.iptv() ? "IPTV\n"+sources.get(c.feed())+"\n"+
                     (c.tvg().isEmpty() ? "name:"+c.originalName() : "id:"+c.tvg())
                     : "DTMB\n"+c.number()+"\n"+c.originalName();
             result.put(c.id(),key);

@@ -91,6 +91,7 @@ final class IptvPlayer {
     }
 
     void tune(TvListings.Channel target) {
+        if (target.youtube() || target.streams().isEmpty()) throw new IllegalArgumentException("Not an IPTV stream");
         stop();
         channel = target;
         stalls = 0;
@@ -127,6 +128,7 @@ final class IptvPlayer {
         });
     }
 
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     private void prepare(int token, OkHttpClient client) {
         try {
             // Cancel only this tune, leaving playlist, artwork and guide downloads alone.
@@ -295,6 +297,7 @@ final class IptvPlayer {
         player.setTrackSelectionParameters(params.build());
     }
 
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     org.json.JSONObject details() throws org.json.JSONException {
         long now = android.os.SystemClock.elapsedRealtime();
         if (now - measuredAt >= 1000) {

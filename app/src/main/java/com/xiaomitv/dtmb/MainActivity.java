@@ -102,6 +102,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     private IptvPlayer internet;
     private SubscriptionDialogs subscriptions;
     private PhonePairing phone;
+    private TubeController tube;
+    private boolean tubePlaying;
     private long lastBackPressMs;
     private boolean moreOptions;
     private long channelRevision;
@@ -111,7 +113,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     private TvScreen.EmptyState broadcastState;
     private final Runnable idleProxy = new Runnable() {
         @Override public void run() {
-            if (!internet.usingBridge()) catalog.network.releaseIdle();
+            if (!internet.usingBridge() && !tube.usingBridge()) catalog.network.releaseIdle();
             if (active) handler.postDelayed(this, 60000);
         }
     };
@@ -181,7 +183,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         internet = new IptvPlayer(this, screen.stream, catalog, preferences, this);
         subscriptions = new SubscriptionDialogs(this, preferences, catalog, this::networkChanged);
         browser = new ChannelBrowser(this, preferences, catalog, this::renderGuide, () -> openPhone("groups"));
-        previews.network(catalog.network);
+        tube = new TubeController(this, screen, catalog.network, handler);
+        previews.network(catalog.network, tube.catalog);
         // 新安装默认开启小米音频兼容，避免小米/红米电视首次打开有画无声
         playback.setXiaomiAudioEnabled(preferences.getBoolean("xiaomi_audio", true));
     }
@@ -212,6 +215,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     @Override
     protected void onPause() {
         active = false;
+        tube.leave();
         usage.pause();
         if (phone != null) { phone.close(); phone = null; }
         lastBackPressMs = 0L;
@@ -250,6 +254,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
             mediaSession = null;
         }
         handler.removeCallbacks(idleProxy);
+        tube.destroy();
         previews.close();
         internet.close();
         catalog.close();
@@ -273,6 +278,10 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (tube != null && tube.active()) {
+            if (tube.key(event)) return true;
+            return super.dispatchKeyEvent(event);
+        }
         int key = event.getKeyCode();
         boolean firstPress = event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0;
         switch (key) {
@@ -383,6 +392,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
 
     @Override
     public void onBackPressed() {
+        if (tube.active()) { tube.back(); return; }
         if (digitBuffer.length() > 0) {
             cancelDigitInput();
             return;
@@ -482,6 +492,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     @Override
     public void select(TvListings.Channel channel) {
         if (!active) return;
+        if (tube.active()) tube.leave();
         current = channel;
         screen.hidePanels();
         renderChannels();
@@ -493,14 +504,69 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         }
     }
 
+    @Override public void youtube() {
+        screen.saveChannelFocus();
+        cancelOkLongPress();
+        cancelDigitInput();
+        lastBackPressMs = 0;
+        tube.quick(false);
+    }
+
+    void restoreChannelBar() {
+        renderChannels();
+        screen.returnToChannels();
+    }
+
+    void tubeChannelsChanged() { mergeChannels(); }
+    void tubeProxySettings() { if (phone != null) phone.show("proxy"); }
+    void tubePhone() { if (phone != null) phone.show("youtube"); }
+    TubeController youtubeController() { return tube; }
+
+    void suspendTelevision() {
+        cancelOkLongPress();
+        cancelDigitInput();
+        screen.hidePanels();
+        stopPlayers();
+        screen.clearBanner();
+        screen.clearTransition();
+        screen.status("");
+        screen.setBroadcastVisible(false);
+        usage.live(null);
+        reminders.stop();
+        updateMediaSession(false);
+    }
+
+    void resumeTelevision() {
+        if (!active) return;
+        screen.status("");
+        if (current != null) tune(current);
+        else if (!tube.browsing()) openChannels();
+    }
+
+    void tubeState(boolean playing, long station) {
+        if (playing == tubePlaying) return;
+        tubePlaying = playing;
+        updateScreenKeepOn(playing);
+        if (playing && station == -1) usage.live(new TvListings.Channel(TubeLibrary.FEED,"","YouTube"));
+        else usage.live(playing ? findChannel(station) : null);
+        if (playing && station != -1) reminders.watching(station);
+        else reminders.stop();
+    }
+
     private void stopPlayers() {
+        tube.stopStation();
         internet.stop();
         playback.stop();
     }
 
     private void tune(TvListings.Channel target) {
         if (!active) return;
-        if (target.iptv()) {
+        if (tube.holdsTelevision()) return;
+        tube.stopStation();
+        if (target.youtube()) {
+            suspendTelevision();
+            tube.tune(target);
+        } else if (target.iptv()) {
             if (playback.channelId() != -1 || playback.requestedChannelId() != -1) playback.stop();
             screen.setBroadcastVisible(false);
             internet.tune(target);
@@ -517,11 +583,12 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     }
 
     private long playingId() {
+        if (tube.station() != -1) return tube.station();
         return internet.id() == -1 ? playback.channelId() : internet.id();
     }
 
     private String badges(TvListings.Channel c) {
-        return c.iptv() ? internet.badge() : playback.programBadges(c.id());
+        return c.youtube() ? "YouTube" : c.iptv() ? internet.badge() : playback.programBadges(c.id());
     }
 
     private void startPhone() {
@@ -557,7 +624,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
 
     private void networkChanged() {
         if (!active) return;
-        if (current != null && current.iptv()) {
+        tube.networkChanged();
+        if (current != null && current.iptv() && !current.youtube()) {
             screen.hidePanels();
             tune(current);
         }
@@ -595,7 +663,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         }
         current = ready;
         browser.watched(id);
-        usage.live((ready.iptv() ? internet.playing() : playback.isPlaying()) ? ready : null);
+        usage.live((ready.youtube() ? tube.playing() : ready.iptv() ? internet.playing() : playback.isPlaying()) ? ready : null);
         reminders.watching(id);
         updateMediaMetadata(ready);
         if (!notice.isEmpty()) {
@@ -811,11 +879,16 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         }
         boolean ip = current != null && current.iptv();
         // 声道与字幕放在最前面，进入设置即可直接操作最高频的看台选项
-        if (current != null) {
+        if (current != null && current.youtube()) {
+            items.add(new TvScreen.Option(getString(R.string.yt_options), R.drawable.ic_settings, tube::controls));
+        }
+        if (current != null && !current.youtube()) {
             items.add(new TvScreen.Option(getString(R.string.option_audio_tracks), R.drawable.ic_audio,
                     ip ? "" : audioTrackSummary(), this::showAudioTracks));
             items.add(new TvScreen.Option(getString(R.string.option_subtitles), R.drawable.ic_subtitles,
                     ip ? "" : subtitleTrackSummary(), this::showSubtitleTracks));
+        }
+        if (current != null) {
             boolean isFav = favorites.contains(Long.toString(current.id()));
             items.add(new TvScreen.Option(
                     getString(isFav ? R.string.option_favorite_remove : R.string.option_favorite_add),
@@ -828,7 +901,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         items.add(new TvScreen.Option(getString(R.string.phone_settings), R.drawable.ic_phone,
                 getString(phone != null && phone.connected() ? R.string.phone_active : R.string.phone_scan),
                 this::phoneSettings));
-        if (ip) {
+        items.add(new TvScreen.Option("YouTube", R.drawable.ic_browse, tube.routeLabel(), () -> tube.quick(true)));
+        if (ip && !current.youtube()) {
             TvListings.Channel target = current;
             items.add(new TvScreen.Option(getString(R.string.ip_route), R.drawable.ic_settings,
                     internet.ready() ? internet.badge()
@@ -1004,6 +1078,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     }
 
     private void showSubtitleTracks() {
+        if (current != null && current.youtube()) { tube.controls(); return; }
         if (current != null && current.iptv()) { internet.tracks(C.TRACK_TYPE_TEXT, R.string.subtitle_dialog_title); return; }
         List<TvTrackInfo> tracks = playback.subtitleTracks();
         AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle(R.string.subtitle_dialog_title)
@@ -1045,6 +1120,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     }
 
     private void showAudioTracks() {
+        if (current != null && current.youtube()) { tube.controls(); return; }
         if (current != null && current.iptv()) { internet.tracks(C.TRACK_TYPE_AUDIO, R.string.option_audio_tracks); return; }
         List<TvTrackInfo> tracks = playback.audioTracks();
         if (tracks.isEmpty()) {
@@ -1303,9 +1379,12 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
 
     private void mergeChannels() {
         if (!active || !catalog.ready || broadcast == null) return;
+        tube.networkChanged();
         List<TvListings.Channel> result = new ArrayList<>(broadcast);
         for (var feed : catalog.feeds()) if (!feed.proxy() && feed.enabled()) result.addAll(feed.channels());
         catalog.sources.setChannels(result);
+        result = new ArrayList<>(result);
+        result.addAll(tube.library.channels());
         rawChannels = ChannelEdits.decorate(result,preferences);
         ChannelManager.Result channelResult = ChannelManager.apply(rawChannels, channelOrder, hiddenChannels);
         allChannels = channelResult.allSorted();
@@ -1316,6 +1395,12 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         emptyState = new TvScreen.EmptyState(getString(R.string.ip_welcome),
                 getString(R.string.ip_choose),R.drawable.ic_channels,this::chooseSource);
         refreshOptions();
+        if (tube.holdsTelevision()) {
+            current = current == null ? null : findChannel(current.id());
+            if (current == null && !channels.isEmpty()) current = channels.get(0);
+            renderChannels();
+            return;
+        }
         if (result.isEmpty()) {
             current = null;
             stopPlayers();

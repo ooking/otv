@@ -53,6 +53,8 @@ final class TvListings {
         }
 
         boolean iptv() { return feed != 0; }
+        boolean youtube() { return feed == TubeLibrary.FEED; }
+        String sourceLabel() { return youtube() ? "YouTube" : iptv() ? "IPTV" : "DTMB"; }
 
         @Override public String toString() { return label(); }
 

@@ -19,6 +19,7 @@ final class PlaybackClock {
     private final TextClock clock;
     private final String[] choices;
     private int position;
+    private boolean suppressed;
 
     PlaybackClock(Activity activity, SharedPreferences preferences, FrameLayout root, TvStyle style) {
         this.activity = activity;
@@ -63,10 +64,16 @@ final class PlaybackClock {
                 .setNegativeButton(R.string.action_cancel, null).show();
     }
 
+    void suppress(boolean hide) {
+        if (suppressed == hide) return;
+        suppressed = hide;
+        apply();
+    }
+
     private void apply() {
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) clock.getLayoutParams();
         params.gravity = Gravity.TOP | (position == LEFT ? Gravity.LEFT : Gravity.RIGHT);
         clock.setLayoutParams(params);
-        clock.setVisibility(position == OFF ? View.GONE : View.VISIBLE);
+        clock.setVisibility(suppressed || position == OFF ? View.GONE : View.VISIBLE);
     }
 }

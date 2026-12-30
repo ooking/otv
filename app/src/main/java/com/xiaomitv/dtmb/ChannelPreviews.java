@@ -19,11 +19,15 @@ final class ChannelPreviews {
     private volatile boolean unavailable;
     private Runnable pending;
     private IptvNetwork network;
+    private TubeCatalog youtube;
     private final java.util.concurrent.ThreadPoolExecutor logos = new java.util.concurrent.ThreadPoolExecutor(
             1, 2, 20, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(16),
             new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
 
-    void network(IptvNetwork network) { this.network = network; }
+    void network(IptvNetwork network, TubeCatalog youtube) {
+        this.network = network;
+        this.youtube = youtube;
+    }
 
     void loadLogo(TvListings.Channel channel, android.widget.ImageView image) {
         if (channel.logo().isEmpty() || network == null) return;
@@ -36,8 +40,10 @@ final class ChannelPreviews {
             if (!image.isShown() || !key.equals(image.getTag()) || logos.isShutdown()) return;
             logos.execute(() -> {
                 try {
-                    byte[] data = channel.logo().startsWith("local:")
-                            ? ChannelEdits.logo(app,channel.id()) : network.download(channel.logo(), 384 * 1024,
+                    byte[] data;
+                    if (channel.logo().startsWith("local:")) data = ChannelEdits.logo(app,channel.id());
+                    else if (channel.youtube()) data = youtube.coverBytes(channel.alias());
+                    else data = network.download(channel.logo(),384 * 1024,
                             network.routes(channel.feed(),channel.id()),false).data();
                     android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
                     bounds.inJustDecodeBounds = true;

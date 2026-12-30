@@ -138,6 +138,7 @@
     <!-- Program Overlay & Guide Grid -->
     <string name="overlay_next_program">Up next: %1$s</string>
     <string name="overlay_tuning">Tuning channel…</string>
+    <string name="overlay_loading_iptv">Loading live stream…</string>
     <string name="overlay_more_info">Press [Left] for full details</string>
     <string name="guide_live_tag">LIVE</string>
     <string name="guide_group_favorites">Favorites</string>

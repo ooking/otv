@@ -6,7 +6,15 @@ import android.animation.StateListAnimator;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.RadialGradient;
+import android.graphics.Rect;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -156,10 +164,102 @@ final class TvStyle {
         return surface(bg, cardRadius(), focused ? 0xf2ffffff : 0x2bffffff, focused ? 2f : 1f);
     }
 
-    /** 100% 不透明深色影院渐变底（联动当前主题色，用于节目表与全屏浏览墙） */
-    GradientDrawable epgBackdrop() {
-        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{theme.palette.bgTop, theme.palette.bgMid, theme.palette.bgTop});
+    /** 100% 不透明影院环境光渐变底（联动当前主题色，用于节目表与全屏浏览墙，无复杂图片干扰阅读） */
+    Drawable epgBackdrop() {
+        return new AmbientBackdropDrawable(theme);
+    }
+
+    /** 纯代码绘制的电视大屏影院环境光背景：深色对角基底 + 左上/右下柔和主题微光 + 底部暗角收束 */
+    private static final class AmbientBackdropDrawable extends Drawable {
+        private final TvTheme theme;
+        private final Paint basePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        private final Paint topGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        private final Paint bottomGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        private final Paint vignettePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+
+        AmbientBackdropDrawable(TvTheme theme) {
+            this.theme = theme;
+        }
+
+        @Override
+        protected void onBoundsChange(Rect bounds) {
+            super.onBoundsChange(bounds);
+            int w = bounds.width();
+            int h = bounds.height();
+            if (w <= 0 || h <= 0) return;
+
+            TvTheme.Palette p = theme.palette;
+            // 1. 深邃对角影院基底：左上偏深、中段柔和过渡、右下沉稳收尾
+            basePaint.setShader(new LinearGradient(
+                    0, 0, w, h,
+                    new int[]{p.bgTop, p.bgMid, p.bgTop},
+                    new float[]{0f, 0.52f, 1f},
+                    Shader.TileMode.CLAMP));
+
+            // 2. 左上主氛围光晕（托起顶部 Hero 节目详情区）
+            float topRadius = Math.max(w * 0.62f, h * 0.85f);
+            topGlowPaint.setShader(new RadialGradient(
+                    w * 0.14f, h * 0.04f, topRadius,
+                    new int[]{
+                            theme.withAlpha(p.accent, 0x26),
+                            theme.withAlpha(p.accent, 0x0d),
+                            Color.TRANSPARENT
+                    },
+                    new float[]{0f, 0.45f, 1f},
+                    Shader.TileMode.CLAMP));
+
+            // 3. 右下次氛围光晕（平衡大屏视觉重心，克制不抢卡片文字）
+            float bottomRadius = Math.max(w * 0.55f, h * 0.78f);
+            bottomGlowPaint.setShader(new RadialGradient(
+                    w * 0.88f, h * 0.94f, bottomRadius,
+                    new int[]{
+                            theme.withAlpha(p.rowHighlight, 0x55),
+                            theme.withAlpha(p.accent, 0x10),
+                            Color.TRANSPARENT
+                    },
+                    new float[]{0f, 0.5f, 1f},
+                    Shader.TileMode.CLAMP));
+
+            // 4. 极轻底部与边缘暗角，增强节目卡片对比度
+            vignettePaint.setShader(new LinearGradient(
+                    0, 0, 0, h,
+                    new int[]{0x00000000, 0x00000000, 0x38000000},
+                    new float[]{0f, 0.72f, 1f},
+                    Shader.TileMode.CLAMP));
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            if (b.isEmpty()) return;
+            canvas.drawRect(b, basePaint);
+            canvas.drawRect(b, topGlowPaint);
+            canvas.drawRect(b, bottomGlowPaint);
+            canvas.drawRect(b, vignettePaint);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            basePaint.setAlpha(alpha);
+            topGlowPaint.setAlpha(alpha);
+            bottomGlowPaint.setAlpha(alpha);
+            vignettePaint.setAlpha(alpha);
+            invalidateSelf();
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter colorFilter) {
+            basePaint.setColorFilter(colorFilter);
+            topGlowPaint.setColorFilter(colorFilter);
+            bottomGlowPaint.setColorFilter(colorFilter);
+            vignettePaint.setColorFilter(colorFilter);
+            invalidateSelf();
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.OPAQUE;
+        }
     }
 
     /** 顶部无边界柔和暗角渐变遮罩 */

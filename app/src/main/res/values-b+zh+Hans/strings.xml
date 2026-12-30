@@ -136,6 +136,7 @@
     <!-- 节目横幅与节目指南 -->
     <string name="overlay_next_program">随后播出: %1$s</string>
     <string name="overlay_tuning">正在调谐频道…</string>
+    <string name="overlay_loading_iptv">正在加载直播流…</string>
     <string name="overlay_more_info">按 [左键] 查看完整详情</string>
     <string name="guide_live_tag">直播中</string>
     <string name="guide_group_favorites">收藏</string>

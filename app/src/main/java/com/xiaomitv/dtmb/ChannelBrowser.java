@@ -121,7 +121,7 @@ final class ChannelBrowser {
 
     private boolean matches(Channel c, String key) {
         if (key.equals("dtmb")) return !c.iptv();
-        if (key.equals("iptv")) return c.iptv();
+        if (key.equals("iptv")) return c.iptv() && !c.youtube();
         if (key.startsWith("feed:")) return key.equals("feed:" + c.feed());
         return key.equals("group:" + c.group());
     }
@@ -151,7 +151,8 @@ final class ChannelBrowser {
         options.add(groupOption("favorites", context.getString(R.string.guide_group_favorites)));
         options.add(groupOption("recent", context.getString(R.string.ip_recent)));
         if (channels.stream().anyMatch(c -> !c.iptv())) options.add(groupOption("dtmb", "DTMB"));
-        options.add(groupOption("iptv", "IPTV"));
+        if (channels.stream().anyMatch(c -> c.iptv() && !c.youtube()))
+            options.add(groupOption("iptv", "IPTV"));
         for (String name : names(channels)) {
             if (!prefs.getBoolean("hide_group_" + name, false)) {
                 options.add(groupOption("group:" + name, groupName(name)));
@@ -366,13 +367,13 @@ final class ChannelBrowser {
             } else {
                 logoView.setVisibility(GONE);
                 sourceBadge.setVisibility(VISIBLE);
-                sourceBadge.setText(c.iptv() ? "IPTV" : "DTMB");
+                sourceBadge.setText(c.sourceLabel());
             }
             liveDot.setVisibility(c.id() == playingId ? VISIBLE : GONE);
             numView.setText(c.number().isEmpty() ? String.valueOf(c.id()) : c.number());
             nameView.setText(c.name());
             String cleanGroup = TvTheme.cleanGroup(c.group());
-            metaView.setText(cleanGroup.isEmpty() ? (c.iptv() ? "IPTV" : "DTMB") : cleanGroup);
+            metaView.setText(cleanGroup.isEmpty() ? (c.sourceLabel()) : cleanGroup);
         }
     }
 }

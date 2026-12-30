@@ -92,7 +92,38 @@ final class IptvNetwork {
         return "node:" + profile.id() + ":" + name;
     }
 
+    static final String TUBE_ROUTE = "youtube_route";
+
+    String tubePolicy() { return prefs.getString(TUBE_ROUTE, PROXY); }
+
+    boolean tubeProxyEnabled() { return prefs.getBoolean("proxy_enabled",false); }
+
+    boolean tubeAllowed(String route) {
+        if (!tubeProxyEnabled()) return DIRECT.equals(route);
+        IptvStore.Feed profile = activeProfile();
+        if (profile == null || !enabled() || !route.startsWith("node:")) return false;
+        String selected = tubePolicy();
+        String name = label(route);
+        return (PROXY.equals(selected) || selected.equals(route))
+                && node(profile,name).equals(route) && profile.nodes().contains(name);
+    }
+
+    // Only an explicit proxy-off setting allows direct YouTube traffic.
+    List<String> tubeRoutes() {
+        if (!tubeProxyEnabled()) return Collections.singletonList(DIRECT);
+        IptvStore.Feed profile = activeProfile();
+        if (profile == null || !enabled()) return Collections.emptyList();
+        String selected = tubePolicy();
+        if (!PROXY.equals(selected)) return tubeAllowed(selected)
+                ? Collections.singletonList(selected) : Collections.emptyList();
+        List<String> ranked = history.order(profile, TubeLibrary.FEED);
+        return ranked.subList(0, Math.min(3, ranked.size()));
+    }
+
     List<String> routes(long feed, long channel) {
+        if (feed == TubeLibrary.FEED) return tubeRoutes();
+        // 代理总开关关闭时统一切换为直连，避免沿用旧节点或仅代理策略导致报错
+        if (!enabled()) return Collections.singletonList(DIRECT);
         String policy = policy(feed, channel);
         if (!AUTO.equals(policy) && !PROXY.equals(policy)) return Collections.singletonList(policy);
         List<String> result = new ArrayList<>();
@@ -194,16 +225,35 @@ final class IptvNetwork {
     }
 
     OkHttpClient client(String route, boolean http) throws Exception {
-        return client(route,http,null,false);
+        return client(route,http,null,false,Traffic.GENERAL);
     }
 
     OkHttpClient probeClient(IptvStore.Feed profile,String name,boolean http,boolean latency) throws Exception {
-        return client(node(profile,name),http,profile,latency).newBuilder()
+        return client(node(profile,name),http,profile,latency,Traffic.GENERAL).newBuilder()
                 .connectionPool(new okhttp3.ConnectionPool(0,1,TimeUnit.SECONDS))
                 .retryOnConnectionFailure(false).build();
     }
 
-    private OkHttpClient client(String route, boolean http, IptvStore.Feed probe,boolean latency) throws Exception {
+    private enum Traffic { GENERAL, VIDEO, ACCOUNT }
+
+    OkHttpClient tubeClient(String route) throws Exception {
+        return youtubeClient(route,Traffic.VIDEO);
+    }
+
+    OkHttpClient accountClient(String route) throws Exception {
+        return youtubeClient(route,Traffic.ACCOUNT);
+    }
+
+    private OkHttpClient youtubeClient(String route, Traffic traffic) throws Exception {
+        if (!tubeAllowed(route)) throw new NodeFailure("proxy");
+        return client(route,false,null,false,traffic).newBuilder()
+                .dispatcher(new okhttp3.Dispatcher())
+                .connectionPool(new okhttp3.ConnectionPool(5,30,TimeUnit.SECONDS))
+                .build();
+    }
+
+    private OkHttpClient client(String route, boolean http, IptvStore.Feed probe,boolean latency,
+                                Traffic traffic) throws Exception {
         boolean direct = DIRECT.equals(route);
         Endpoint local = direct && !http ? null : endpoint(route,probe);
         OkHttpClient.Builder builder = base.newBuilder().followRedirects(false);
@@ -225,6 +275,9 @@ final class IptvNetwork {
         return builder.addInterceptor(chain -> {
             Request request = chain.request();
             for (int redirects = 0; redirects <= 5; redirects++) {
+                if (traffic != Traffic.GENERAL && (!tubeAllowed(route) ||
+                        !(traffic == Traffic.ACCOUNT ? TubeApi.allowed(request.url()) : TubeNetwork.allowed(request.url()))))
+                    throw new IOException("YouTube route unavailable");
                 checkUrl(request.url(),http);
                 Request wire = request;
                 if (!request.url().isHttps()) {
@@ -235,11 +288,13 @@ final class IptvNetwork {
                 }
                 Response response = chain.proceed(wire).newBuilder().request(request).build();
                 String location = response.header("Location");
-                if (latency || !response.isRedirect() || location == null) return response;
+                if (traffic == Traffic.ACCOUNT || latency || !response.isRedirect() || location == null) return response;
                 response.close();
                 HttpUrl next = request.url().resolve(location);
                 if (next != null && request.url().isHttps() && !next.isHttps()) throw new InsecureRedirect();
                 checkUrl(next,http);
+                if (traffic == Traffic.VIDEO && !next.host().equals(request.url().host()) && request.body() != null)
+                    throw new IOException("Unexpected cross-host redirect");
                 request = request.newBuilder().url(next).removeHeader("Authorization")
                         .removeHeader("Cookie").removeHeader("Proxy-Authorization").build();
             }

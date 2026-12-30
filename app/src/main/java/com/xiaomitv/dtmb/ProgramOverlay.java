@@ -199,7 +199,8 @@ final class ProgramOverlay extends LinearLayout {
         synopsis.setText(description);
         synopsis.setVisibility(description.isEmpty() ? GONE : VISIBLE);
 
-        String action = switching ? activity.getString(R.string.overlay_tuning)
+        String action = switching
+                ? activity.getString(channel.iptv() ? R.string.overlay_loading_iptv : R.string.overlay_tuning)
                 : description.isEmpty() ? "" : activity.getString(R.string.overlay_more_info);
         footer.setText(action);
         footer.setVisibility(action.isEmpty() ? GONE : VISIBLE);

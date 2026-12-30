@@ -42,6 +42,7 @@ final class TvScreen {
         void select(Channel channel);
         void filter();
         void browse();
+        void youtube();
         String groupLabel();
         List<TvComponents.PillBar.Item> groupItems();
         String activeGroupKey();
@@ -80,6 +81,7 @@ final class TvScreen {
     private enum Layer { CHANNELS, GUIDE, OPTIONS }
 
     final TvView video;
+    final FrameLayout tubePlayer, tubeOverlay;
     final androidx.media3.ui.PlayerView stream;
     final PlaybackClock clock;
 
@@ -150,6 +152,11 @@ final class TvScreen {
         stream.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         stream.setVisibility(View.GONE);
         root.addView(stream, new FrameLayout.LayoutParams(-1, -1));
+
+        tubePlayer = new FrameLayout(activity);
+        tubePlayer.setBackgroundColor(Color.BLACK);
+        tubePlayer.setVisibility(View.GONE);
+        root.addView(tubePlayer, new FrameLayout.LayoutParams(-1, -1));
 
         transition = new View(activity);
         transition.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -274,6 +281,8 @@ final class TvScreen {
         root.addView(optionsBackdrop, new FrameLayout.LayoutParams(-1, -1));
         optionsBackdrop.setVisibility(View.GONE);
 
+        tubeOverlay = new FrameLayout(activity);
+        root.addView(tubeOverlay, new FrameLayout.LayoutParams(-1, -1));
         activity.setContentView(root);
         root.requestFocus();
     }
@@ -293,6 +302,15 @@ final class TvScreen {
     boolean handleGuideKey(KeyEvent event) {
         return history.peek() == Layer.GUIDE && guide.handleKey(event);
     }
+
+    void returnToChannels() {
+        if (push(Layer.CHANNELS)) {
+            sidebar.startClock();
+            sidebar.restoreFocus(sidebarFocus);
+        }
+    }
+
+    void saveChannelFocus() { sidebarFocus = sidebar.view.findFocus(); }
 
     void showChannels() {
         if (push(Layer.CHANNELS)) {

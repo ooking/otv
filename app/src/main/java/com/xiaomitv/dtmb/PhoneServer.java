@@ -39,6 +39,12 @@ final class PhoneServer {
         this.access = access;
     }
 
+    // This drawable is a packaged PNG. Serve its original bytes without a decode/re-encode pass.
+    @android.annotation.SuppressLint("ResourceType")
+    private InputStream icon() {
+        return resources.openRawResource(R.drawable.tv_icon);
+    }
+
     void listen() throws IOException {
         while (!server.isClosed()) {
             Socket socket = server.accept();
@@ -97,6 +103,7 @@ final class PhoneServer {
             case "GET /icon.png HTTP/1.1", "GET /favicon.ico HTTP/1.1" -> "icon.png";
             case "GET /phone.js HTTP/1.1" -> "phone.js";
             case "GET /phone.css HTTP/1.1" -> "phone.css";
+            case "GET /youtube.js HTTP/1.1" -> "youtube.js";
             case "GET /center.js HTTP/1.1" -> "center.js";
             case "GET /probes.js HTTP/1.1" -> "probes.js";
             case "GET /center.css HTTP/1.1" -> "center.css";
@@ -108,7 +115,7 @@ final class PhoneServer {
             String mime = file.endsWith(".webmanifest") ? "application/manifest+json"
                     : file.endsWith(".png") ? "image/png" : file.endsWith(".html") ? "text/html" : file.endsWith(".css") ? "text/css"
                     : file.endsWith(".js") ? "text/javascript" : "text/plain";
-            try (InputStream asset = file.equals("icon.png") ? resources.openRawResource(R.drawable.tv_icon)
+            try (InputStream asset = file.equals("icon.png") ? icon()
                     : resources.getAssets().open("phone/" + file)) {
                 send(socket,200,mime,IptvNetwork.bytes(asset,256 * 1024));
             }

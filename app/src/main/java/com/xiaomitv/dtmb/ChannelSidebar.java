@@ -174,6 +174,13 @@ final class ChannelSidebar {
         scroll.addView(cardsContainer, new LinearLayout.LayoutParams(-2, -2));
         view.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
 
+        TextView link = style.text(13, TvStyle.TEXT, true);
+        link.setGravity(Gravity.CENTER);
+        link.setText(R.string.yt_link);
+        link.setOnClickListener(v -> actions.youtube());
+        link.setFocusable(false);
+        view.addView(link, new LinearLayout.LayoutParams(-1, style.dp(24)));
+
         View.OnKeyListener topRowDownListener = (v, keyCode, event) -> {
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && event.getAction() == KeyEvent.ACTION_DOWN) {
                 focusPrimaryContent();
@@ -185,6 +192,7 @@ final class ChannelSidebar {
         guideBtn.setOnKeyListener(topRowDownListener);
         optionsBtn.setOnKeyListener(topRowDownListener);
         emptyActionBtn.setOnKeyListener((v, keyCode, event) -> {
+            if (openYouTube(keyCode, event)) return true;
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP && event.getAction() == KeyEvent.ACTION_DOWN) {
                 groupBar.focusActive();
                 return true;
@@ -328,7 +336,7 @@ final class ChannelSidebar {
                 topRow.addView(thumbnail, new LinearLayout.LayoutParams(style.dp(54), style.dp(24)));
             } else {
                 TextView srcTag = style.text(10, 0xd8ffffff, true);
-                srcTag.setText(channel.iptv() ? "IPTV" : "DTMB");
+                srcTag.setText(channel.sourceLabel());
                 srcTag.setPadding(style.dp(6), style.dp(2), style.dp(6), style.dp(2));
                 srcTag.setBackground(style.surface(0x40000000, 6, Color.TRANSPARENT));
                 topRow.addView(srcTag);
@@ -463,7 +471,14 @@ final class ChannelSidebar {
         }
     }
 
+    private boolean openYouTube(int code, KeyEvent event) {
+        if (code != KeyEvent.KEYCODE_DPAD_DOWN) return false;
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) actions.youtube();
+        return true;
+    }
+
     private boolean handleCardKey(int cardIndex, int keyCode, KeyEvent event) {
+        if (openYouTube(keyCode, event)) return true;
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP && event.getAction() == KeyEvent.ACTION_DOWN) {
             groupBar.focusActive();
             return true;
@@ -486,7 +501,7 @@ final class ChannelSidebar {
                 && previousFocus.requestFocus()) {
             return;
         }
-        focusInitial();
+        if (!focusCard(selectedId)) focusInitial();
     }
 
     void focusInitial() {

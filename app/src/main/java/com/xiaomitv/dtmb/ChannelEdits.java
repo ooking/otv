@@ -27,7 +27,7 @@ final class ChannelEdits {
         Map<Long,List<String>> alternate = new HashMap<>();
         Set<Long> absorbed = new HashSet<>();
         for (Channel c : raw) {
-            if (!c.iptv() || !(values.get("merge_"+c.id()) instanceof Long id)) continue;
+            if (!c.iptv() || c.youtube() || !(values.get("merge_"+c.id()) instanceof Long id)) continue;
             Channel parent = index.get(id);
             // Keep each subscription's network and HTTP consent boundary intact.
             if (parent == null || parent.feed()!=c.feed() || values.containsKey("merge_"+id)) continue;
@@ -73,7 +73,7 @@ final class ChannelEdits {
             }
             case "merge" -> {
                 Channel parent = targets.get(0);
-                if (targets.size()<2 || targets.size()>12 || !parent.iptv()) throw new IllegalArgumentException();
+                if (targets.size()<2 || targets.size()>12 || !parent.iptv() || parent.youtube()) throw new IllegalArgumentException();
                 for (Channel c : targets) {
                     if (c.feed()!=parent.feed() || prefs.getBoolean("merged_"+c.id(),false))
                         throw new IllegalArgumentException();
