@@ -36,7 +36,8 @@ final class IptvPlayer {
     private final IptvCatalog catalog;
     private final SharedPreferences prefs;
     private final Playback.Listener listener;
-    private final PlayerView view;
+    private final java.util.function.Supplier<PlayerView> createView;
+    private PlayerView view;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService connections = Executors.newSingleThreadExecutor();
     private ExoPlayer player;
@@ -57,10 +58,10 @@ final class IptvPlayer {
     private final java.util.concurrent.atomic.AtomicLong transferred = new java.util.concurrent.atomic.AtomicLong();
     private final Runnable timeout = () -> fail(R.string.ip_timeout);
 
-    IptvPlayer(Activity context, PlayerView view, IptvCatalog catalog,
+    IptvPlayer(Activity context, java.util.function.Supplier<PlayerView> createView, IptvCatalog catalog,
                SharedPreferences prefs, Playback.Listener listener) {
         this.context = context;
-        this.view = view;
+        this.createView = createView;
         this.catalog = catalog;
         this.prefs = prefs;
         this.listener = listener;
@@ -102,8 +103,9 @@ final class IptvPlayer {
         source = prefs.getInt("source_" + target.id(),0) % target.streams().size();
         routes = catalog.network.routes(target.feed(), target.id());
         listener.onTuning(target.id(), true);
-        view.setVisibility(View.VISIBLE);
         connect();
+        if (view == null) view = createView.get();
+        view.setVisibility(View.VISIBLE);
     }
 
     private void connect() {
@@ -114,7 +116,7 @@ final class IptvPlayer {
         String selected = route;
         IptvStore.Feed feed = catalog.feed(target.feed());
         bridge = feed != null && feed.http();
-        listener.onStatus(context.getString(attempt == 0 ? R.string.ip_connect : R.string.ip_retrying,
+        listener.onLoading(context.getString(attempt == 0 ? R.string.ip_connect : R.string.ip_retrying,
                 target.name()));
         main.postDelayed(timeout, 10000);
         pending = connections.submit(() -> {
@@ -170,8 +172,11 @@ final class IptvPlayer {
             exo.setVolume(0);
             view.setPlayer(exo);
             exo.addListener(new Player.Listener() {
+                private boolean rebuffering;
+
                 @Override public void onRenderedFirstFrame() {
                     if (token != generation || ready) return;
+                    listener.onFirstFrame();
                     markReady(exo, "");
                 }
 
@@ -190,8 +195,14 @@ final class IptvPlayer {
                             fail(R.string.ip_no_video);
                         } else if (ready) {
                             main.removeCallbacks(timeout);
+                            if (rebuffering) {
+                                rebuffering = false;
+                                listener.onStatus(hasVideoTrack ? "" : context.getString(R.string.playback_audio_only));
+                            }
                         }
                     } else if (state == Player.STATE_BUFFERING && ready) {
+                        rebuffering = true;
+                        listener.onLoading(context.getString(R.string.overlay_loading_iptv));
                         main.removeCallbacks(timeout);
                         stalls++;
                         main.postDelayed(timeout, 15000);

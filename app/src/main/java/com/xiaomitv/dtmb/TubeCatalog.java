@@ -63,10 +63,19 @@ final class TubeCatalog {
         void cancel(){
             stopped=true;
             dispatcher.cancelAll();
-            pool.evictAll();
+            // 异步清理连接池，避免在主线程关闭 TLS Socket 触发 NetworkOnMainThreadException
+            dispatcher.executorService().execute(() -> {
+                try { pool.evictAll(); } catch (Throwable ignored) {}
+            });
         }
     }
-    private volatile Session session=new Session();
+    private Session session;
+
+    private synchronized Session session() throws IOException {
+        if(closed)throw new IOException();
+        if(session==null)session=new Session();
+        return session;
+    }
     private volatile boolean closed;
     private String relatedId="";
     private List<Video> suggestions=java.util.Collections.emptyList();
@@ -99,7 +108,7 @@ final class TubeCatalog {
     private interface Job<T> { T run(OkHttpClient client) throws Exception; }
 
     private <T> T fetch(Job<T> job) throws IOException {
-        Session current=session;
+        Session current=session();
         for(String route:network.tubeRoutes()) {
             if(closed || current.stopped || Thread.currentThread().isInterrupted())break;
             try {
@@ -179,10 +188,9 @@ final class TubeCatalog {
         });
     }
 
-    void networkChanged(){
-        Session old=session;
-        session=new Session();
-        old.cancel();
+    synchronized void networkChanged(){
+        if(session!=null)session.cancel();
+        session=null;
         clearCovers();
     }
 
@@ -212,9 +220,9 @@ final class TubeCatalog {
     }
 
     void clearCovers(){images.getQueue().clear();}
-    void close(){
+    synchronized void close(){
         closed=true;
-        session.cancel();
+        if(session!=null)session.cancel();
         pages.shutdownNow();
         images.shutdownNow();
         cache.evictAll();

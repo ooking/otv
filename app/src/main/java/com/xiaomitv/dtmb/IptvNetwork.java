@@ -34,14 +34,18 @@ final class IptvNetwork {
     private final Context context;
     final RouteHistory history;
     private final SharedPreferences prefs;
-    private final OkHttpClient base = new OkHttpClient.Builder()
-            .connectTimeout(7, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
-            .proxy(Proxy.NO_PROXY).followSslRedirects(false)
-            .dns(host -> {
-                List<InetAddress> addresses = Dns.SYSTEM.lookup(host);
-                for (InetAddress ip : addresses) checkAddress(ip);
-                return addresses;
-            }).build();
+    // Initialize TLS and the connection pool on the first network worker, never on DTMB startup.
+    private static class Transport {
+        static final OkHttpClient BASE = new OkHttpClient.Builder()
+                .connectTimeout(7, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
+                .proxy(Proxy.NO_PROXY).followSslRedirects(false)
+                .dns(host -> {
+                    List<InetAddress> addresses = Dns.SYSTEM.lookup(host);
+                    for (InetAddress ip : addresses) checkAddress(ip);
+                    return addresses;
+                }).build();
+    }
+
     private volatile List<IptvStore.Feed> feeds = Collections.emptyList();
     private volatile Binding binding;
     private final Object transfers = new Object();
@@ -78,6 +82,23 @@ final class IptvNetwork {
         long active = prefs.getLong("proxy_profile", 0);
         for (IptvStore.Feed f : feeds) if (f.proxy() && f.id() == active && f.enabled()) return f;
         return null;
+    }
+
+    static boolean sameProfile(IptvStore.Feed a, IptvStore.Feed b) {
+        return a == b || a != null && b != null && a.id() == b.id() && a.updated() == b.updated();
+    }
+
+    // A profile switch must never turn a pinned route into a direct connection.
+    void selectProxy(IptvStore.Feed profile, boolean enabled) {
+        if (profile == null || !profile.proxy() || !profile.enabled() || !feeds.contains(profile))
+            throw new IllegalArgumentException();
+        var editor = prefs.edit().putLong("proxy_profile", profile.id()).putBoolean("proxy_enabled", enabled);
+        if (activeProfile() != profile) {
+            if (prefs.getString("route_default", "").startsWith("node:"))
+                editor.putString("route_default", PROXY);
+            if (tubePolicy().startsWith("node:")) editor.putString(TUBE_ROUTE, PROXY);
+        }
+        editor.apply();
     }
 
     boolean enabled() { return prefs.getBoolean("proxy_enabled", false) && activeProfile() != null; }
@@ -215,7 +236,7 @@ final class IptvNetwork {
             if (profile == null || !profile.proxy() || !route.equals(node(profile,name))
                     || !profile.nodes().contains(name)) throw new NodeFailure("nodeMissing");
             if (probe == null && !enabled()) throw new NodeFailure("proxy");
-            if (probe != null && probe != activeProfile()) throw new NodeFailure("changed");
+            if (probe != null && !sameProfile(probe, activeProfile())) throw new NodeFailure("changed");
             synchronized (transfers) { response = service().open(profile.data(),name,probe != null); }
         }
         if (response == null) throw new IOException();
@@ -256,6 +277,7 @@ final class IptvNetwork {
                                 Traffic traffic) throws Exception {
         boolean direct = DIRECT.equals(route);
         Endpoint local = direct && !http ? null : endpoint(route,probe);
+        OkHttpClient base = Transport.BASE;
         OkHttpClient.Builder builder = base.newBuilder().followRedirects(false);
         if (local != null) {
             builder.dns(host -> {

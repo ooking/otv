@@ -103,43 +103,85 @@ final class IptvStore extends SQLiteOpenHelper {
         prefs.edit().putBoolean(marker,true).commit();
     }
 
-    List<Feed> load() throws Exception {
+    static final long CHANNEL_BIT = 1L << 61;
+    private static final String FEEDS = "SELECT id,proxy,enabled,hours,updated FROM feeds";
+
+    record Priority(List<Feed> feeds, long partialFeed) {}
+
+    // Read the selected subscription and live proxy first. Never reuse a cached route or permission.
+    Priority priority(long target, SharedPreferences prefs, StartupChannelCache cache) throws Exception {
         List<Feed> result = new ArrayList<>();
-        try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT id,proxy,enabled,hours,updated FROM feeds ORDER BY id", null)) {
+        long partial = -1;
+        if (target < CHANNEL_BIT) return new Priority(result, partial);
+        long profile = prefs.getBoolean("proxy_enabled", false) ? prefs.getLong("proxy_profile", 0) : 0;
+        long row = target >= TubeLibrary.FEED ? -1 : target ^ CHANNEL_BIT;
+        try (Cursor c = getReadableDatabase().rawQuery(FEEDS + " WHERE enabled=1 AND "
+                + "((proxy=1 AND id=?) OR (proxy=0 AND id=(SELECT feed FROM identities WHERE id=?)))",
+                new String[]{Long.toString(profile), Long.toString(row)})) {
             while (c.moveToNext()) {
-                long id = c.getLong(0);
-                JSONObject config = new JSONObject(new String(read(id, "config"), StandardCharsets.UTF_8));
-                byte[] data = c.getLong(4) == 0 ? null : read(id, "data");
-                boolean proxy = c.getInt(1) != 0;
-                List<String> nodes = new ArrayList<>();
-                List<TvListings.Channel> channels = new ArrayList<>();
-                String url = config.getString("url");
-                boolean http = config.optBoolean("http");
-                if (proxy) {
-                    JSONArray names = config.getJSONArray("nodes");
-                    for (int i = 0; i < names.length(); i++) nodes.add(names.getString(i));
-                } else if (data != null) {
-                    Playlist list = Playlist.parse(new String(data, StandardCharsets.UTF_8),
-                            HttpUrl.get(config.optString("base", url)), http);
-                    java.util.Map<String,Long> ids = new java.util.HashMap<>();
-                    try (Cursor rows = getReadableDatabase().rawQuery(
-                            "SELECT id,identity FROM identities WHERE feed=?", args(id))) {
-                        while (rows.moveToNext()) ids.put(rows.getString(1), rows.getLong(0));
-                    }
-                    for (Playlist.Entry entry : list.entries()) {
-                        Long row = ids.get(entry.key());
-                        if (row == null) continue;
-                        // Separate positive namespace, preserving DTMB IDs and the -1 sentinel.
-                        channels.add(new TvListings.Channel((1L << 61) | row, entry.number(), entry.name(),
-                                id, entry.group(), entry.tvg(), entry.alias(), entry.logo(), entry.urls()));
+                TvListings.Channel cached = null;
+                if (c.getInt(1) == 0 && c.getLong(4) > 0 && !prefs.contains("merge_" + target)
+                        && !prefs.getBoolean("merged_" + target, false)) {
+                    cached = cache.read(target, c.getLong(0), c.getLong(4));
+                    if (cached != null) partial = c.getLong(0);
+                }
+                result.add(readFeed(c, cached));
+            }
+        }
+        return new Priority(result, partial);
+    }
+
+    List<Feed> load() throws Exception { return load(null); }
+
+    List<Feed> load(Priority priority) throws Exception {
+        List<Feed> result = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery(FEEDS + " ORDER BY id", null)) {
+            while (c.moveToNext()) {
+                Feed loaded = null;
+                if (priority != null && priority.partialFeed() != c.getLong(0)) {
+                    for (Feed f : priority.feeds()) {
+                        if (f.id() == c.getLong(0) && f.updated() == c.getLong(4)
+                                && f.enabled() == (c.getInt(2) != 0) && f.hours() == c.getInt(3)) loaded = f;
                     }
                 }
-                result.add(new Feed(id, proxy, config.getString("name"), url, config.optString("epg"), config.optBoolean("custom"),
-                        http, c.getInt(2) != 0, c.getInt(3), c.getLong(4), proxy ? data : null, nodes, channels));
+                result.add(loaded == null ? readFeed(c, null) : loaded);
             }
         }
         return result;
+    }
+
+    private Feed readFeed(Cursor c, TvListings.Channel cached) throws Exception {
+        long id = c.getLong(0);
+        JSONObject config = new JSONObject(new String(read(id, "config"), StandardCharsets.UTF_8));
+        byte[] data = cached != null || c.getLong(4) == 0 ? null : read(id, "data");
+        boolean proxy = c.getInt(1) != 0;
+        List<String> nodes = new ArrayList<>();
+        List<TvListings.Channel> channels = new ArrayList<>();
+        String url = config.getString("url");
+        boolean http = config.optBoolean("http");
+        if (proxy) {
+            JSONArray names = config.getJSONArray("nodes");
+            for (int i = 0; i < names.length(); i++) nodes.add(names.getString(i));
+        } else if (cached != null) {
+            channels.add(cached);
+        } else if (data != null) {
+            Playlist list = Playlist.parse(new String(data, StandardCharsets.UTF_8),
+                    HttpUrl.get(config.optString("base", url)), http);
+            java.util.Map<String,Long> ids = new java.util.HashMap<>();
+            try (Cursor rows = getReadableDatabase().rawQuery(
+                    "SELECT id,identity FROM identities WHERE feed=?", args(id))) {
+                while (rows.moveToNext()) ids.put(rows.getString(1), rows.getLong(0));
+            }
+            for (Playlist.Entry entry : list.entries()) {
+                Long row = ids.get(entry.key());
+                if (row == null) continue;
+                // Separate positive namespace, preserving DTMB IDs and the -1 sentinel.
+                channels.add(new TvListings.Channel(CHANNEL_BIT | row, entry.number(), entry.name(),
+                        id, entry.group(), entry.tvg(), entry.alias(), entry.logo(), entry.urls()));
+            }
+        }
+        return new Feed(id, proxy, config.getString("name"), url, config.optString("epg"), config.optBoolean("custom"),
+                http, c.getInt(2) != 0, c.getInt(3), c.getLong(4), proxy ? data : null, nodes, channels);
     }
 
     long save(long id, JSONObject config, byte[] data, Playlist list) throws Exception {

@@ -32,6 +32,7 @@ final class UsageDialog extends Dialog {
     private final TextView ratio;
     private final TextView chartTitle;
     private final TextView empty;
+    private final OtvLoading loading;
     private final UsageChart chart;
     private final ListView list;
     private final Details adapter = new Details();
@@ -88,6 +89,8 @@ final class UsageDialog extends Dialog {
         plot.addView(chartTitle);
         chart = new UsageChart(context);
         plot.addView(chart, new LinearLayout.LayoutParams(-1, 0, 1));
+        loading = OtvLoading.centered(context, style, 48, context.getString(R.string.usage_loading));
+        plot.addView(loading, new LinearLayout.LayoutParams(-1, 0, 1));
         empty = style.text(16, TvStyle.MUTED, false);
         empty.setGravity(Gravity.CENTER);
         plot.addView(empty, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -218,8 +221,8 @@ final class UsageDialog extends Dialog {
             report = null;
             adapter.notifyDataSetChanged();
             chart.setVisibility(View.GONE);
-            empty.setVisibility(View.VISIBLE);
-            empty.setText(R.string.usage_loading);
+            empty.setVisibility(View.GONE);
+            loading.setVisibility(View.VISIBLE);
             total.setText("—");
             watching.setText("—");
             ratio.setText("—");
@@ -229,6 +232,7 @@ final class UsageDialog extends Dialog {
             String previous = current < adapter.getCount() ? adapter.getItem(current).label() : null;
             report = result;
             boolean hasData = adapter.getCount() > 0;
+            loading.setVisibility(View.GONE);
             empty.setText(result == null ? R.string.usage_error : R.string.usage_empty);
             empty.setVisibility(hasData ? View.GONE : View.VISIBLE);
             chart.setVisibility(hasData ? View.VISIBLE : View.GONE);

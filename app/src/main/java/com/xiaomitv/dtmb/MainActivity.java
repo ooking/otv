@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 public final class MainActivity extends Activity implements TvScreen.Actions, Playback.Listener {
     private static final String TAG = "DtmbListings";
@@ -97,14 +98,18 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     private CancellationSignal channelQuery;
     private boolean active;
     private boolean resumePlayback;
+    private StartupTrace startup = new StartupTrace();
+    private boolean resumedBefore;
+    private TvListings.Channel earlyChannel;
+    private android.view.ViewTreeObserver.OnDrawListener firstDraw;
     private boolean observing;
     private IptvCatalog catalog;
     private IptvPlayer internet;
     private SubscriptionDialogs subscriptions;
+    private ProxyPanel proxyPanel;
     private PhonePairing phone;
     private TubeController tube;
     private boolean tubePlaying;
-    private long lastBackPressMs;
     private boolean moreOptions;
     private long channelRevision;
     private boolean startupApplied;
@@ -136,29 +141,33 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
 
     @Override
     public void onCreate(Bundle savedState) {
+        startup.mark("create");
         super.onCreate(savedState);
         usage = new UsageTracker(this, handler);
         if (savedState != null) {
             startupApplied = savedState.getBoolean("startup_applied",false);
             muteWarned = savedState.getBoolean(STATE_MUTE_WARNED, false);
         }
-        emptyState = TvScreen.EmptyState.messageOnly(getString(R.string.empty_loading_channels));
+        emptyState = TvScreen.EmptyState.loading(getString(R.string.empty_loading_channels));
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         mediaSession = new MediaSession(this, TAG);
         mediaSession.setCallback(new MediaSession.Callback() {
             @Override
             public void onPlay() {
-                if (current != null) tune(current);
+                if (tube != null && tube.watching()) tube.mediaPlay();
+                else if (current != null) tune(current);
             }
 
             @Override
             public void onPause() {
-                stopPlayers();
+                if (tube != null && tube.watching()) tube.mediaPause();
+                else stopPlayers();
             }
 
             @Override
             public void onStop() {
-                stopPlayers();
+                if (tube != null && tube.watching()) tube.mediaStop();
+                else stopPlayers();
             }
         });
         audioManager = getSystemService(AudioManager.class);
@@ -180,7 +189,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
                 this);
         catalog = new IptvCatalog(this, preferences, handler, guide, this::mergeChannels,
                 id -> { if (active) Toast.makeText(this,id,Toast.LENGTH_LONG).show(); });
-        internet = new IptvPlayer(this, screen.stream, catalog, preferences, this);
+        internet = new IptvPlayer(this, screen::stream, catalog, preferences, this);
         subscriptions = new SubscriptionDialogs(this, preferences, catalog, this::networkChanged);
         browser = new ChannelBrowser(this, preferences, catalog, this::renderGuide, () -> openPhone("groups"));
         tube = new TubeController(this, screen, catalog.network, handler);
@@ -199,26 +208,61 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     @Override
     protected void onResume() {
         super.onResume();
+        if (resumedBefore) startup = new StartupTrace();
+        startup.mark(resumedBefore ? "resume" : "created");
+        resumedBefore = true;
+        screen.beginStartup();
+        watchFirstDraw();
         usage.resume();
         active = true;
         resumePlayback = true;
+        broadcast = null; // Never authorize a fresh tune from a previous foreground session.
+        catalog.start(startupTarget(), startup);
         if (inputs != null) inputs.registerCallback(inputCallback, handler);
         if (canReadListings()) observeListings();
-        guide.start();
-        catalog.start();
-        startPhone();
         handler.removeCallbacks(idleProxy);
         handler.postDelayed(idleProxy, 60000);
         loadChannels();
+        tryEarlyTune();
+        guide.start();
+    }
+
+    private void watchFirstDraw() {
+        StartupTrace session = startup;
+        firstDraw = new android.view.ViewTreeObserver.OnDrawListener() {
+            private boolean posted;
+            @Override public void onDraw() {
+                if (posted) return;
+                posted = true;
+                session.mark("first_draw");
+                handler.post(() -> {
+                    if (!active || session != startup) return;
+                    stopWatchingDraw();
+                    startPhone();
+                });
+            }
+        };
+        getWindow().getDecorView().getViewTreeObserver().addOnDrawListener(firstDraw);
+    }
+
+    private void stopWatchingDraw() {
+        if (firstDraw == null) return;
+        var observer = getWindow().getDecorView().getViewTreeObserver();
+        if (observer.isAlive()) observer.removeOnDrawListener(firstDraw);
+        firstDraw = null;
     }
 
     @Override
     protected void onPause() {
         active = false;
+        stopWatchingDraw();
+        startup.finish("paused");
+        screen.endStartup(false);
+        earlyChannel = null;
+        if (proxyPanel != null) proxyPanel.dismiss();
         tube.leave();
         usage.pause();
         if (phone != null) { phone.close(); phone = null; }
-        lastBackPressMs = 0L;
         catalog.pause();
         handler.removeCallbacks(idleProxy);
         handler.postDelayed(idleProxy, 65000);
@@ -400,14 +444,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         if (screen.optionsOpen() && moreOptions) {
             moreOptions = false;
             screen.replaceOptions(optionItems(), false);
-        } else if (!screen.back()) {
-            long nowMs = android.os.SystemClock.elapsedRealtime();
-            if (nowMs - lastBackPressMs <= 3000L) {
-                finish();
-            } else {
-                lastBackPressMs = nowMs;
-                screen.showTip(getString(R.string.exit_press_again), 3000L);
-            }
+        } else if (!screen.back() && screen.confirmBack(R.string.exit_press_again)) {
+            finish();
         }
     }
 
@@ -493,9 +531,11 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     public void select(TvListings.Channel channel) {
         if (!active) return;
         if (tube.active()) tube.leave();
+        resumePlayback = false;
+        earlyChannel = null;
         current = channel;
         screen.hidePanels();
-        renderChannels();
+        screen.invalidateChannels();
         if (channel.iptv() ? internet.id() == channel.id() && internet.ready()
                 : playback.requestedChannelId() == -1 && playback.isReady(channel.id())) {
             showProgram(channel, true, false);
@@ -508,21 +548,39 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         screen.saveChannelFocus();
         cancelOkLongPress();
         cancelDigitInput();
-        lastBackPressMs = 0;
         tube.quick(false);
     }
 
     void restoreChannelBar() {
-        renderChannels();
         screen.returnToChannels();
     }
 
     void tubeChannelsChanged() { mergeChannels(); }
-    void tubeProxySettings() { if (phone != null) phone.show("proxy"); }
-    void tubePhone() { if (phone != null) phone.show("youtube"); }
+    void showProxyPanel(Consumer<String> select, Runnable onBack) {
+        if (!active || proxyPanel != null) return;
+        proxyPanel = new ProxyPanel(this, screen.style, catalog, this::networkChanged, () -> {
+            startPhone();
+            if (phone != null) phone.show("proxy");
+        }, select, onBack, () -> proxyPanel = null);
+        if (proxyPanel.youtube()) proxyPanel.route(tube.routeLabel());
+    }
+
+    boolean tubeProxyOpen() {
+        return proxyPanel != null && proxyPanel.youtube();
+    }
+
+    void closeTubeProxy() {
+        if (tubeProxyOpen()) proxyPanel.dismiss();
+    }
+
+    void tubePhone(Runnable onBack) {
+        startPhone();
+        if (phone != null) phone.show("youtube", onBack);
+    }
     TubeController youtubeController() { return tube; }
 
     void suspendTelevision() {
+        screen.endStartup(false);
         cancelOkLongPress();
         cancelDigitInput();
         screen.hidePanels();
@@ -547,22 +605,49 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         if (playing == tubePlaying) return;
         tubePlaying = playing;
         updateScreenKeepOn(playing);
+        if (station == -1) updateTubeMediaSession(playing);
         if (playing && station == -1) usage.live(new TvListings.Channel(TubeLibrary.FEED,"","YouTube"));
         else usage.live(playing ? findChannel(station) : null);
         if (playing && station != -1) reminders.watching(station);
         else reminders.stop();
     }
 
+    /** 同步 YouTube 点播状态到系统 MediaSession，确保蓝牙遥控器媒体键正常响应。 */
+    private void updateTubeMediaSession(boolean playing) {
+        if (mediaSession == null) return;
+        TubeLibrary.Video v = tube == null ? null : tube.current();
+        if (playing && v != null) {
+            PlaybackState state = new PlaybackState.Builder()
+                    .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                            | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP)
+                    .setState(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1.0f)
+                    .build();
+            mediaSession.setPlaybackState(state);
+            MediaMetadata metadata = new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, v.title())
+                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, v.title())
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, v.author())
+                    .build();
+            mediaSession.setMetadata(metadata);
+            mediaSession.setActive(true);
+        } else {
+            updateMediaSession(false);
+        }
+    }
+
     private void stopPlayers() {
         tube.stopStation();
         internet.stop();
         playback.stop();
+        screen.hidePlaybackLoading();
+        if (screen.starting()) screen.endStartup(false);
     }
 
     private void tune(TvListings.Channel target) {
         if (!active) return;
         if (tube.holdsTelevision()) return;
         tube.stopStation();
+        startup.tune(target.sourceLabel());
         if (target.youtube()) {
             suspendTelevision();
             tube.tune(target);
@@ -592,6 +677,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     }
 
     private void startPhone() {
+        if (!active || phone != null) return;
         PhoneCenter center = new PhoneCenter(this,preferences,screen,guide,reminders,usage,
                 playback,internet,catalog,() -> channels,() -> current,this::step,this::refreshOptions);
         PhoneSettings settings = new PhoneSettings(preferences,catalog,browser,() -> allChannels,
@@ -601,6 +687,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     }
 
     private void openPhone(String tab) {
+        startPhone();
         if (phone == null) return;
         moreOptions = false;
         screen.hidePanels();
@@ -609,6 +696,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     }
 
     private void phoneSettings() {
+        startPhone();
         if (phone == null) return;
         moreOptions = false;
         screen.hidePanels();
@@ -633,8 +721,13 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     }
 
     @Override
+    public void onLoading(String message) {
+        screen.showPlaybackLoading(message);
+    }
+
+    @Override
     public void onStatus(String status) {
-        screen.status(status);
+        screen.playbackStatus(status);
     }
 
     @Override
@@ -642,15 +735,20 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         if (active) usage.live(null);
         previews.cancel();
         guide.cancelTunedRefresh();
-        if (switching) screen.beginTransition();
+        if (switching && !screen.starting()) screen.beginTransition();
         TvListings.Channel target = findChannel(id);
         if (target != null) {
             current = target;
-            showProgram(target, true, true);
-            renderChannels();
+            if (screen.starting()) screen.startupChannel(target);
+            else showProgram(target, true, true);
+            screen.invalidateChannels();
             refreshOpenGuide();
             refreshOptions();
         }
+    }
+
+    @Override public void onFirstFrame() {
+        if (active) startup.finish("first_frame");
     }
 
     @Override
@@ -662,6 +760,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
             return;
         }
         current = ready;
+        if (!ready.youtube()) startup.finish("playback_ready");
+        screen.endStartup(true);
         browser.watched(id);
         usage.live((ready.youtube() ? tube.playing() : ready.iptv() ? internet.playing() : playback.isPlaying()) ? ready : null);
         reminders.watching(id);
@@ -672,9 +772,10 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
             warnIfSystemMuted();
         }
         preferences.edit().putLong("last_channel", id).apply();
+        if (findChannel(preferences.getLong("startup_channel", -1)) == null) catalog.remember(ready);
         guide.refreshAfterTune(ready);
         if (!ready.iptv() && playback.hasPreviewVideo(id)) {
-            previews.schedule(ready, () -> active && playback.hasPreviewVideo(id), this::renderChannels);
+            previews.schedule(ready, () -> active && playback.hasPreviewVideo(id), screen::invalidateChannels);
         }
         screen.revealVideo();
         showProgram(ready, true, false);
@@ -688,12 +789,14 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         if (blocked) {
             TvListings.Channel channel = findChannel(id);
             if (channel != null) previews.forget(channel);
-            renderChannels();
+            screen.invalidateChannels();
         }
     }
 
     @Override
     public void onTuneFailed() {
+        startup.finish("tune_failed");
+        screen.endStartup(false);
         updateScreenKeepOn(false);
         updateMediaSession(false);
         screen.clearBanner();
@@ -799,7 +902,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         if (!favorites.add(id)) favorites.remove(id);
         channelRevision++;
         preferences.edit().putStringSet("favorites", new HashSet<>(favorites)).apply();
-        renderChannels();
+        screen.invalidateChannels();
         refreshOpenGuide();
         refreshOptions();
     }
@@ -867,7 +970,11 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     }
 
     private void refreshOptions() {
-        if (screen.optionsOpen()) screen.updateOptions(optionItems());
+        if (proxyPanel != null) {
+            proxyPanel.refresh();
+            if (proxyPanel.youtube()) proxyPanel.route(tube.routeLabel());
+        }
+        if (screen.optionsOpen() && !tube.watching()) screen.updateOptions(optionItems());
     }
 
     private List<TvScreen.Option> optionItems() {
@@ -955,9 +1062,9 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
                 getString(R.string.phone_manage_only), () -> openPhone("feeds")));
         String proxySummary = catalog.network.enabled()
                 ? catalog.network.activeProfile().name()
-                : getString(R.string.ip_disabled) + " · " + getString(R.string.phone_manage_only);
+                : getString(R.string.ip_disabled);
         items.add(new TvScreen.Option(getString(R.string.ip_proxy), R.drawable.ic_settings,
-                proxySummary, () -> openPhone("proxy")));
+                proxySummary, () -> showProxyPanel(null, null)));
         items.add(new TvScreen.Option(getString(R.string.option_clock), R.drawable.ic_clock,
                 screen.clock.summary(), () -> screen.clock.choose(this::refreshOptions)));
         items.add(new TvScreen.Option(getString(R.string.usage_title), R.drawable.ic_usage, () -> {
@@ -1216,8 +1323,12 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     }
 
     private Intent findSetupIntent() {
+        return findSetupIntent(discoverTuners());
+    }
+
+    private Intent findSetupIntent(List<TvInputInfo> tuners) {
         PackageManager pm = getPackageManager();
-        for (TvInputInfo tuner : discoverTuners()) {
+        for (TvInputInfo tuner : tuners) {
             try {
                 Intent setup = tuner.createSetupIntent();
                 if (setup != null && setup.resolveActivity(pm) != null) return setup;
@@ -1283,42 +1394,36 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     private void loadChannels() {
         if (!active) return;
         cancelChannelQuery();
-        List<TvInputInfo> tuners = discoverTuners();
-        if (tuners.isEmpty()) {
-            applyChannels(Collections.emptyList(),
-                    TvScreen.EmptyState.messageOnly(getString(R.string.empty_no_tuner)));
-            return;
-        }
-        if (!canReadListings()) {
-            applyChannels(Collections.emptyList(), new TvScreen.EmptyState(
-                    getString(R.string.empty_no_permission),
-                    permissionActionLabel(),
-                    R.drawable.ic_guide,
-                    this::handleListingsPermissionAction));
-            return;
-        }
-
+        long started = StartupTrace.now();
+        boolean available = screen.video != null && inputs != null;
+        boolean permitted = canReadListings();
         CancellationSignal signal = new CancellationSignal();
         channelQuery = signal;
         queries.execute(() -> {
             try {
-                List<TvListings.Channel> result = listings.channels(tuners, signal);
+                List<TvInputInfo> tuners = available ? TvListings.discoverTuners(this, inputs) : Collections.emptyList();
+                signal.throwIfCanceled();
+                List<TvListings.Channel> result = permitted
+                        ? listings.channels(tuners, signal) : Collections.emptyList();
+                boolean setup = permitted && !tuners.isEmpty() && result.isEmpty() && findSetupIntent(tuners) != null;
                 handler.post(() -> {
                     if (channelQuery != signal || !active) return;
                     channelQuery = null;
+                    if (broadcast == null) startup.duration("dtmb_query", started);
                     Log.i(TAG, "visible_channels=" + result.size());
-                    TvScreen.EmptyState noChannelState = findSetupIntent() != null
-                            ? new TvScreen.EmptyState(
-                                    getString(R.string.empty_no_dtmb_channels),
-                                    getString(R.string.option_xiaomi_scan),
-                                    R.drawable.ic_settings,
-                                    this::openSetup)
-                            : new TvScreen.EmptyState(
-                                    getString(R.string.empty_no_dtmb_channels),
-                                    getString(R.string.empty_action_retry),
-                                    R.drawable.ic_refresh,
-                                    this::loadChannels);
-                    applyChannels(result, noChannelState);
+                    TvScreen.EmptyState state = null;
+                    if (tuners.isEmpty()) {
+                        state = TvScreen.EmptyState.messageOnly(getString(R.string.empty_no_tuner));
+                    } else if (!permitted) {
+                        state = new TvScreen.EmptyState(getString(R.string.empty_no_permission),
+                                permissionActionLabel(), R.drawable.ic_guide, this::handleListingsPermissionAction);
+                    } else if (result.isEmpty()) {
+                        state = setup ? new TvScreen.EmptyState(getString(R.string.empty_no_dtmb_channels),
+                                getString(R.string.option_xiaomi_scan), R.drawable.ic_settings, this::openSetup)
+                                : new TvScreen.EmptyState(getString(R.string.empty_no_dtmb_channels),
+                                getString(R.string.empty_action_retry), R.drawable.ic_refresh, this::loadChannels);
+                    }
+                    applyChannels(result, state);
                 });
             } catch (OperationCanceledException ignored) {
                 // A newer request or a lifecycle change replaced this query.
@@ -1327,7 +1432,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
                 handler.post(() -> {
                     if (channelQuery != signal || !active) return;
                     channelQuery = null;
-                    if (channels.isEmpty() || failure instanceof SecurityException) {
+                    if (broadcast == null || channels.isEmpty() || failure instanceof SecurityException) {
                         TvScreen.EmptyState errorState = !canReadListings()
                                 ? new TvScreen.EmptyState(
                                         getString(R.string.empty_listings_unreadable),
@@ -1363,7 +1468,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     }
 
     private void chooseSource() {
-        if (discoverTuners().isEmpty() || broadcastState == null || !broadcastState.hasAction()) {
+        if (broadcastState == null || !broadcastState.hasAction()) {
             openPhone("feeds");
             return;
         }
@@ -1377,8 +1482,57 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
                 }).show();
     }
 
+    private long startupTarget() {
+        if (current != null) return current.id();
+        long preferred = startupApplied ? -1 : preferences.getLong("startup_channel", -1);
+        if (preferred != -1 && !hiddenChannels.contains(Long.toString(preferred))) return preferred;
+        return preferences.getLong("last_channel", -1);
+    }
+
+    // A partial result can start the requested channel or the unambiguous default. Leave other
+    // fallback decisions to the final lineup so late arrivals never steal a user selection.
+    private void tryEarlyTune() {
+        if (!resumePlayback || tube.holdsTelevision()) return;
+        long target = startupTarget();
+        if (target == -1 && broadcast != null && channelOrder.isEmpty()) {
+            // The default lineup places broadcast channels first.
+            for (var channel : broadcast) {
+                if (!hiddenChannels.contains(Long.toString(channel.id()))) {
+                    target = channel.id();
+                    break;
+                }
+            }
+        }
+        if (target == -1 || hiddenChannels.contains(Long.toString(target))) return;
+        TvListings.Channel channel;
+        if (target < IptvStore.CHANNEL_BIT) {
+            if (broadcast == null) return;
+            channel = ChannelEdits.forStartup(broadcast, target, preferences);
+        } else {
+            if (!catalog.canRestore(target)) return;
+            tube.networkChanged();
+            channel = target >= TubeLibrary.FEED
+                    ? ChannelEdits.forStartup(tube.library.channels(), target, preferences)
+                    : catalog.startupChannel(target);
+        }
+        if (channel == null) return;
+        earlyChannel = channel;
+        current = channel;
+        startupApplied = true;
+        resumePlayback = false;
+        startup.mark("early_selection");
+        tune(channel);
+    }
+
     private void mergeChannels() {
-        if (!active || !catalog.ready || broadcast == null) return;
+        if (!active) return;
+        if (proxyPanel != null) proxyPanel.refresh();
+        if (!catalog.ready || broadcast == null) {
+            tryEarlyTune();
+            return;
+        }
+        long started = StartupTrace.now();
+        earlyChannel = null;
         tube.networkChanged();
         List<TvListings.Channel> result = new ArrayList<>(broadcast);
         for (var feed : catalog.feeds()) if (!feed.proxy() && feed.enabled()) result.addAll(feed.channels());
@@ -1392,13 +1546,20 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         channels = channelResult.visible();
         browser.lineup(channels);
         guide.setChannels(channels);
+        startup.merged(started);
+        var preferred = findChannel(preferences.getLong("startup_channel", -1));
+        catalog.remember(preferred != null ? preferred : findChannel(preferences.getLong("last_channel", -1)));
+        if (channels.isEmpty()) {
+            startup.finish("empty");
+            screen.endStartup(false);
+        }
         emptyState = new TvScreen.EmptyState(getString(R.string.ip_welcome),
                 getString(R.string.ip_choose),R.drawable.ic_channels,this::chooseSource);
         refreshOptions();
         if (tube.holdsTelevision()) {
             current = current == null ? null : findChannel(current.id());
             if (current == null && !channels.isEmpty()) current = channels.get(0);
-            renderChannels();
+            screen.invalidateChannels();
             return;
         }
         if (result.isEmpty()) {
@@ -1409,7 +1570,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
             screen.clearTransition();
             screen.closeGuide();
             refreshOptions();
-            renderChannels();
+            screen.invalidateChannels();
             if (!screen.panelOpen()) screen.showChannels();
             return;
         }
@@ -1423,7 +1584,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
             screen.closeGuide();
             refreshOptions();
             emptyState = allHiddenEmptyState();
-            renderChannels();
+            screen.invalidateChannels();
             if (!screen.panelOpen()) screen.showChannels();
             return;
         }
@@ -1432,8 +1593,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         long previous = initialSelection ? preferences.getLong("last_channel", -1) : current.id();
         if (initialSelection && !startupApplied) {
             startupApplied = true;
-            long preferred = preferences.getLong("startup_channel",-1);
-            if (findChannel(preferred) != null) previous = preferred;
+            if (preferred != null) previous = preferred.id();
         }
         TvListings.Channel previousChannel = findChannel(previous);
         current = previousChannel == null ? channels.get(0) : previousChannel;
@@ -1464,7 +1624,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
             screen.closeGuide();
             refreshOptions();
             emptyState = allHiddenEmptyState();
-            renderChannels();
+            screen.invalidateChannels();
             return;
         }
 
@@ -1478,14 +1638,13 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
             tune(current);
         }
 
-        renderChannels();
         renderGuide();
         refreshOptions();
     }
 
     private void renderGuide() {
         if (!active) return;
-        renderChannels();
+        screen.invalidateChannels();
         refreshOpenGuide();
         if (screen.hasProgramOverlay()) {
             TvListings.Channel channel = findChannel(playingId());
@@ -1510,6 +1669,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     }
 
     private TvListings.Channel findChannel(long id) {
+        if (id == -1) return null;
+        if (earlyChannel != null && earlyChannel.id() == id) return earlyChannel;
         for (TvListings.Channel channel : channels) {
             if (channel.id() == id) return channel;
         }
@@ -1548,11 +1709,11 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     }
 
     private void openChannels() {
-        renderChannels();
+        screen.invalidateChannels();
         screen.showChannels();
     }
 
-    private void renderChannels() {
+    @Override public void renderChannels() {
         List<TvListings.Channel> visible = visibleChannels();
         TvScreen.EmptyState state = channels.isEmpty()
                 ? emptyState

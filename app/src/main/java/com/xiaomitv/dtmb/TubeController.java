@@ -21,9 +21,9 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
     private final Handler handler;
     final TubeLibrary library;
     final TubeCatalog catalog;
-    private final TubePlayer player;
-    private final TubeAccountPanel accounts;
-    private final TubeControls strip;
+    private TubePlayer player;
+    private TubeAccountPanel accounts;
+    private TubeControls strip;
     private List<Video> playlist=java.util.Collections.emptyList();
     private int index;
     private final IptvNetwork network;
@@ -33,8 +33,9 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
     private Video current;
     private long station=-1;
     private int position, duration;
-    private boolean recorded,backHeld,okHeld;
+    private boolean recorded,backHeld,okHeld,rightPending;
     private Dialog dialog;
+    private Runnable routeFailure;
     private final Runnable longBack=()->{backHeld=true;television();};
     private final Runnable longOk=()->{okHeld=true;controls();};
 
@@ -46,7 +47,15 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         this.handler=handler;
         library=new TubeLibrary(activity);
         catalog=new TubeCatalog(network,handler);
-        accounts=new TubeAccountPanel(activity,screen.style,network,handler,()->browser);
+    }
+
+    private TubeAccountPanel accounts(){
+        if(accounts==null)accounts=new TubeAccountPanel(activity,screen.style,network,handler,()->browser,this::accountPhone);
+        return accounts;
+    }
+
+    private void ensurePlayer(){
+        if(player!=null)return;
         player=new TubePlayer(activity,handler,screen.tubePlayer,this,network);
         strip=new TubeControls(activity,screen,player);
     }
@@ -56,22 +65,36 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
     @Override public void fullscreen(){activity.suspendTelevision();}
     boolean browsing(){return browser!=null && !watching() || related!=null;}
     boolean active(){return watching() || browsing();}
-    boolean playing(){return player.playing();}
+    boolean playing(){return player!=null && player.playing();}
+    void mediaPlay(){if(watching()){player.play();strip.flashMessage(str(R.string.yt_resumed));}}
+    void mediaPause(){if(watching()){player.pause();transport();}}
     long station(){return station;}
     Video current(){return current;}
 
     void quick(boolean home){
         if(active())return;
+        screen.cancelBackConfirmation();
         screen.hidePanels();
         screen.clearBanner();
-        accounts.account.refreshIfNeeded();
+        accounts().account.refreshIfNeeded();
         browser=new TubeBrowser(activity,screen.style,library,catalog,this,null);
         browser.mount(screen.tubeOverlay,home);
     }
 
-    @Override public void account(){accounts.open();}
-    @Override public TubeSync snapshot(){return accounts.account.snapshot();}
-    @Override public void phone(){activity.tubePhone();}
+    @Override public void account(){accounts().open();}
+    @Override public TubeSync snapshot(){return accounts().account.snapshot();}
+    private void accountPhone(){
+        phone(()->{if(browser!=null && !watching())accounts().open();});
+    }
+    @Override public void phone(Runnable onBack){activity.tubePhone(onBack);}
+    boolean oauthConfigured(){return accounts().account.configured();}
+    boolean oauthSignedIn(){return accounts().account.signedIn();}
+    void configureOAuth(String id,String secret,Runnable done,Runnable fail){
+        accounts().account.configure(id,secret,()->{
+            accounts.onConfiguredFromPhone();
+            if(done!=null)done.run();
+        },fail);
+    }
     @Override public void fromRow(List<Video> row,int selected){
         playlist=row;
         index=selected;
@@ -85,7 +108,8 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         play(v,library.position(v));
     }
     private void play(Video video,int start){
-        accounts.close();
+        ensurePlayer();
+        if(accounts!=null)accounts.close();
         closeDialog();
         strip.hide();
         closeRelated();
@@ -96,6 +120,7 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
     }
 
     void tune(TvListings.Channel c){
+        ensurePlayer();
         stop();
         for(Video v:library.list(Shelf.LIVE)){
             if(v.id().equals(c.alias())){open(v,0,c.id());return;}
@@ -103,6 +128,7 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
     }
 
     private void open(Video video,int start,long id){
+        routeFailure=null;
         current=video;
         station=id;
         recorded=false;
@@ -112,7 +138,14 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         player.open(video,start);
     }
 
+    private void closeSettings(){
+        if(watching() && screen.optionsOpen())screen.back();
+    }
+
     private void stop(){
+        closeSettings();
+        rightPending=false;
+        routeFailure=null;
         strip.hide();
         handler.removeCallbacks(longOk);
         if(current!=null && recorded)library.position(current,position);
@@ -126,43 +159,64 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
     void stopStation(){if(station!=-1)stop();}
 
     private void closeRelated(){
-        if(related!=null){related.remove();related=null;player.inset(0);}
+        if(related!=null){related.remove();related=null;player.subtitleClearance(0);}
     }
 
     private void transport(){
-        if(!watching())return;
+        if(!watching() || screen.optionsOpen() || related!=null)return;
+        screen.cancelBackConfirmation();
         Runnable previous=index>0?()->fromRow(playlist,index-1):null;
         Runnable next=index+1<playlist.size()?()->fromRow(playlist,index+1):null;
-        strip.show(current,previous,next,this::controls);
+        strip.show(current,previous,next,()->{
+            strip.hide();
+            more(current,this::transport);
+        },this::controls);
         strip.update(player.playing(),position,duration,current.live());
     }
 
     private void recommendations(){
         strip.hide();
         if(!watching() || related!=null)return;
+        screen.cancelBackConfirmation();
         related=new TubeBrowser(activity,screen.style,library,catalog,this,current);
-        player.inset(related.height());
         related.mount(screen.tubeOverlay,false);
+        player.subtitleClearance(related.compactHeight());
     }
 
-    @Override public void back(){
-        if(strip.visible()){strip.hide();return;}
+    void mediaStop(){navigateBack();}
+    @Override public void back(){navigateBack();}
+
+    private void navigateBack(){
+        if(watching() && screen.optionsOpen()){screen.back();return;}
+        if(strip!=null && strip.visible()){strip.hide();return;}
         if(related!=null){closeRelated();return;}
-        if(watching()){
+        boolean fromPlayer=watching();
+        if(!fromPlayer){
+            if(browser==null)return;
+            boolean wasFull=browser.full();
+            if(browser.back()){
+                if(wasFull && !browser.full())activity.resumeTelevision();
+                return;
+            }
+        }
+
+        if(fromPlayer){
             stop();
             if(!holdsTelevision())activity.resumeTelevision();
             if(browser!=null)browser.restore();
             return;
         }
-        if(browser==null || browser.back())return;
-        boolean channels=!browser.full();
-        browser.remove();
-        browser=null;
-        if(channels)activity.restoreChannelBar();
-        else activity.resumeTelevision();
+        if(browser.full()){
+            television();
+        }else{
+            browser.remove();
+            browser=null;
+            activity.restoreChannelBar();
+        }
     }
 
     @Override public void television(){
+        activity.closeTubeProxy();
         boolean resume=holdsTelevision();
         if(resume)leave();
         else if(browser!=null){browser.remove();browser=null;}
@@ -170,8 +224,12 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
     }
 
     void leave(){
-        accounts.close();
-        accounts.account.cancel();
+        activity.closeTubeProxy();
+        screen.cancelBackConfirmation();
+        if(accounts!=null){
+            accounts.close();
+            accounts.account.cancel();
+        }
         handler.removeCallbacks(longBack);
         handler.removeCallbacks(longOk);
         closeDialog();
@@ -185,7 +243,16 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         if(related!=null)related.refreshLocal();
     }
 
-    void destroy(){leave();accounts.account.destroy();player.destroy();catalog.close();}
+    void destroy(){
+        leave();
+        if(accounts!=null)accounts.account.destroy();
+        if(player!=null)player.destroy();
+        catalog.close();
+    }
+
+    @Override public void firstFrame(){
+        if(station!=-1)activity.onFirstFrame();
+    }
 
     @Override public void state(Video v,boolean playing,int seconds,int length){
         if(v!=current)return;
@@ -205,19 +272,30 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
 
     @Override public void failed(Video v,int message,int code){
         if(v!=current)return;
+        closeSettings();
+        if(station!=-1)activity.onTuneFailed();
+        screen.cancelBackConfirmation();
         strip.hide();
         activity.tubeState(false,-1);
+        // A refresh may remove the pinned node. Keep the picker usable while playback reconnects.
+        routeFailure=()->showFailure(v,message,code);
+        if(!activity.tubeProxyOpen())routeFailure.run();
+    }
+
+    private void showFailure(Video v,int message,int code){
+        if(v!=current)return;
         List<Option> items=new ArrayList<>();
         long id=station;
         items.add(new Option(str(R.string.empty_action_retry),false,()->open(v,position,id)));
-        items.add(new Option(str(R.string.action_back),false,this::back));
-        items.add(new Option(str(R.string.yt_route),routeLabel(),false,this::routes));
+        items.add(new Option(str(R.string.action_back),false,this::mediaStop));
+        items.add(new Option(str(R.string.yt_route),routeLabel(),false,()->routes(null)));
         choose(v.title(),code==0?str(message):activity.getString(message,code),items);
-        dialog.setOnCancelListener(d->{if(watching())back();else screen.status(str(R.string.yt_unavailable));});
+        dialog.setOnCancelListener(d->{dialog=null;if(watching())mediaStop();else screen.status(str(R.string.yt_unavailable));});
     }
 
     @Override public void ended(Video v){
         if(v!=current)return;
+        closeSettings();
         position=0;
         library.position(v,0);
         activity.tubeState(false,-1);
@@ -229,14 +307,26 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
             if(!queue.isEmpty()){play(queue.get(0));return;}
         }
         recommendations();
+        Toast.makeText(activity,R.string.yt_ended_next,Toast.LENGTH_SHORT).show();
     }
 
     private String str(int id){return activity.getString(id);}
     private void notifyUser(int id){Toast.makeText(activity,id,Toast.LENGTH_SHORT).show();}
 
     private void choose(String title,String sub,List<Option> options){
+        choose(title,sub,options,null);
+    }
+    private void choose(String title,String sub,List<Option> options,Runnable onBack){
+        choose(title,sub,options,onBack,0);
+    }
+    private void choose(String title,String sub,List<Option> options,Runnable onBack,int focusLabel){
         closeDialog();
-        dialog=ChoiceSheet.show(activity,screen.style,title,sub,options);
+        dialog=ChoiceSheet.show(activity,screen.style,title,sub,options,
+                ChoiceSheet.indexOf(activity,options,focusLabel));
+        if(onBack!=null)dialog.setOnCancelListener(d->{
+            if(dialog==d)dialog=null;
+            onBack.run();
+        });
     }
     private void closeDialog(){
         if(dialog!=null){dialog.dismiss();dialog=null;}
@@ -248,24 +338,26 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
             try{
                 library.set(shelf,v,!selected);
                 if(shelf==Shelf.LIVE)activity.tubeChannelsChanged();
-                if(browser!=null && !watching())browser.refreshLocal();
-                if(related!=null)related.refreshLocal();
+                if(browser!=null && !watching())browser.refreshLocal(shelf);
+                if(related!=null)related.refreshLocal(shelf);
                 notifyUser(selected?R.string.yt_removed:R.string.yt_added);
             }catch(IllegalStateException full){notifyUser(R.string.yt_full);}
         });
     }
 
-    @Override public void more(Video v){
+    @Override public void more(Video v){more(v,null);}
+
+    private void more(Video v,Runnable onBack){
         List<Option> items=new ArrayList<>();
         if(!v.live())items.add(new Option(str(R.string.yt_restart),false,()->play(v,0)));
-        accounts.options(items,v);
+        accounts().options(items,v,()->more(v,onBack));
         items.add(toggle(v,Shelf.QUEUE,R.string.yt_queue));
         items.add(toggle(v,Shelf.LATER,R.string.yt_later));
         items.add(toggle(v,Shelf.SAVED,R.string.yt_saved));
         if(!v.owner().isEmpty()){
             items.add(toggle(v,Shelf.FOLLOWING,R.string.yt_follow));
             items.add(new Option(str(R.string.yt_author),false,()->{
-                if(watching()){closeRelated();back();}
+                if(watching()){closeRelated();mediaStop();}
                 if(browser==null)quick(true);
                 browser.author(v);
             }));
@@ -273,13 +365,13 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         if(v.live())items.add(toggle(v,Shelf.LIVE,R.string.yt_channel));
         if(library.has(Shelf.HISTORY,v) && !watching())items.add(new Option(str(R.string.yt_remove_history),false,()->{
             library.set(Shelf.HISTORY,v,false);
-            if(browser!=null)browser.refreshLocal();
+            if(browser!=null)browser.refreshLocal(Shelf.HISTORY);
         }));
-        choose(v.title(),v.author(),items);
+        choose(v.title(),v.author(),items,onBack);
     }
 
     boolean usingBridge(){
-        return player.usingBridge() || accounts.account.busy() && network.tubeProxyEnabled();
+        return (player!=null && player.usingBridge()) || (accounts!=null && accounts.account.busy() && network.tubeProxyEnabled());
     }
 
     private NetworkState networkState(){
@@ -293,8 +385,9 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         NetworkState next=networkState();
         if(next.equals(lastNetwork))return;
         lastNetwork=next;
+        routeFailure=null;
         catalog.networkChanged();
-        accounts.account.networkChanged();
+        if(accounts!=null)accounts.account.networkChanged();
         if(current!=null){
             closeDialog();
             closeRelated();
@@ -307,26 +400,26 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
 
     String routeLabel(){
         if(!network.tubeProxyEnabled())return str(R.string.ip_direct);
-        String route=player.route();
+        String route=player==null ? null : player.route();
         if(route!=null && network.tubeAllowed(route))return "Mihomo · "+IptvNetwork.label(route);
         return IptvNetwork.PROXY.equals(network.tubePolicy())?str(R.string.yt_auto)
                 :"Mihomo · "+IptvNetwork.label(network.tubePolicy());
     }
 
-    @Override public void routes(){
-        List<Option> items=new ArrayList<>();
-        String selected=network.tubePolicy();
-        if(network.tubeProxyEnabled())items.add(new Option(str(R.string.yt_auto),IptvNetwork.PROXY.equals(selected),
-                ()->selectRoute(IptvNetwork.PROXY)));
-        var profile=network.activeProfile();
-        if(profile!=null && network.tubeProxyEnabled())for(String route:network.history.order(profile,TubeLibrary.FEED)){
-            items.add(new Option(IptvNetwork.label(route),route.equals(selected),()->selectRoute(route)));
-        }
-        items.add(new Option(str(R.string.ip_proxy),false,activity::tubeProxySettings));
-        choose(str(R.string.yt_route),routeLabel(),items);
+    @Override public void routes(Runnable onBack){
+        closeDialog();
+        activity.showProxyPanel(this::selectRoute, ()->{
+            if(routeFailure!=null)routeFailure.run();
+            else if(onBack!=null)onBack.run();
+        });
     }
 
     private void selectRoute(String route){
+        if(routeFailure!=null && route.equals(network.tubePolicy())){
+            routeFailure=null;
+            player.reconnect();
+            return;
+        }
         activity.getSharedPreferences("live_tv",Activity.MODE_PRIVATE).edit()
                 .putString(IptvNetwork.TUBE_ROUTE,route).apply();
         networkChanged();
@@ -338,40 +431,85 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         catalog.suggestions(video,relatedItems);
     }
 
-    private static String time(int seconds){
-        return String.format(java.util.Locale.ROOT,"%d:%02d",seconds/60,seconds%60);
-    }
+    void controls(){controls(0);}
 
-    void controls(){
+    private void controls(int focusLabel){
         if(current==null)return;
         strip.hide();
+        closeRelated();
         Video v=current;
-        List<Option> items=new ArrayList<>();
-        if(!player.available()) {
-            long id=station;
-            items.add(new Option(str(R.string.empty_action_retry),false,()->open(v,position,id)));
-        }else items.add(new Option(str(R.string.yt_toggle),false,player::toggle));
-        if(!v.live()){
-            items.add(new Option(str(R.string.yt_rate),false,()->{
-                List<Option> rates=new ArrayList<>();
-                for(float rate:new float[]{.5f,.75f,1,1.25f,1.5f,2})
-                    rates.add(new Option(rate+"×",false,()->player.rate(rate)));
-                choose(str(R.string.yt_rate),"",rates);
-            }));
-            items.add(new Option(str(R.string.yt_restart),false,()->play(v,0)));
-        }
+        List<TvScreen.Option> items=new ArrayList<>();
         if(player.available()){
-            items.add(new Option(str(R.string.ip_quality),false,
-                    ()->player.tracks(C.TRACK_TYPE_VIDEO,R.string.ip_quality)));
-            items.add(new Option(str(R.string.option_audio_tracks),false,
-                    ()->player.tracks(C.TRACK_TYPE_AUDIO,R.string.option_audio_tracks)));
-            items.add(new Option(str(R.string.yt_cc),false,
-                    ()->player.tracks(C.TRACK_TYPE_TEXT,R.string.yt_cc)));
+            items.add(trackOption(C.TRACK_TYPE_VIDEO,R.string.ip_quality,R.drawable.ic_picture));
+            items.add(trackOption(C.TRACK_TYPE_AUDIO,R.string.option_audio_tracks,R.drawable.ic_audio));
+            items.add(trackOption(C.TRACK_TYPE_TEXT,R.string.yt_cc,R.drawable.ic_subtitles));
+        }else{
+            long id=station;
+            items.add(setting(R.string.empty_action_retry,R.drawable.ic_refresh,"",()->open(v,position,id)));
         }
-        items.add(new Option(str(R.string.yt_route),routeLabel(),false,this::routes));
-        items.add(new Option(str(R.string.yt_options),false,()->more(v)));
-        if(watching())items.add(new Option(str(R.string.yt_tv),false,this::television));
-        choose(v.title(),v.live()?v.author():time(position)+" / "+time(duration),items);
+        if(!v.live())items.add(setting(R.string.yt_rate,R.drawable.ic_clock,
+                TubeControls.formatSpeed(player.speed()),this::chooseSpeed));
+        items.add(setting(R.string.yt_route,R.drawable.ic_settings,routeLabel(),
+                ()->routes(()->controls(R.string.yt_route))));
+        if(watching()){
+            items.add(setting(R.string.yt_tv,R.drawable.ic_channels,"",this::television));
+            int focus=0;
+            for(int i=0;focusLabel!=0 && i<items.size();i++){
+                if(items.get(i).label().equals(str(focusLabel)))focus=i;
+            }
+            screen.showOptions(items,focus,v.title());
+        }else{
+            // 已加入电视频道的直播从 TV 设置进入，保留底层电视菜单。
+            if(player.available()){
+                int label=player.paused()?R.string.yt_play:R.string.yt_pause;
+                items.add(0,setting(label,player.paused()?R.drawable.ic_yt_play:R.drawable.ic_yt_pause,"",this::toggleWithFeedback));
+            }
+            items.add(setting(R.string.yt_options,R.drawable.ic_browse,"",()->more(v,()->controls(R.string.yt_options))));
+            List<Option> choices=new ArrayList<>();
+            for(var item:items)choices.add(new Option(item.label(),item.summary(),false,item.action()));
+            choose(v.title(),v.author(),choices,null,focusLabel);
+        }
+    }
+
+    private TvScreen.Option setting(int label,int icon,String summary,Runnable action){
+        return new TvScreen.Option(str(label),icon,summary,()->{
+            closeSettings();
+            action.run();
+        });
+    }
+
+    private TvScreen.Option trackOption(int type,int label,int icon){
+        String summary=type==C.TRACK_TYPE_VIDEO?player.qualityLabel():player.trackSummary(type);
+        return setting(label,icon,summary,()->{
+            closeDialog();
+            dialog=player.tracks(type,label,()->controls(label));
+        });
+    }
+
+    private void chooseSpeed(){
+        List<Option> rates=new ArrayList<>();
+        float activeRate=player.speed();
+        for(float rate:new float[]{.5f,.75f,1,1.25f,1.5f,2}){
+            String label=TubeControls.formatSpeed(rate);
+            rates.add(new Option(label,Math.abs(activeRate-rate)<0.01f,()->{
+                player.rate(rate);
+                Toast.makeText(activity,activity.getString(R.string.yt_switched,label),Toast.LENGTH_SHORT).show();
+            }));
+        }
+        choose(str(R.string.yt_rate),TubeControls.formatSpeed(activeRate),rates,()->controls(R.string.yt_rate));
+    }
+
+    /** 切换播放/暂停并给出明确大屏视觉反馈：暂停唤起常驻控制栏，继续播放给出轻量提示。 */
+    private void toggleWithFeedback(){
+        boolean willPause=!player.paused();
+        player.toggle();
+        if(willPause){
+            transport();
+        }else if(strip!=null && strip.visible()){
+            strip.update(true,position,duration,current!=null && current.live());
+        }else{
+            strip.flashMessage(str(R.string.yt_resumed));
+        }
     }
 
     boolean key(KeyEvent e){
@@ -379,6 +517,7 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         boolean down=e.getAction()==KeyEvent.ACTION_DOWN;
         boolean first=down && e.getRepeatCount()==0;
         if(k==KeyEvent.KEYCODE_BACK || k==KeyEvent.KEYCODE_ESCAPE){
+            rightPending=false;
             if(first){
                 backHeld=false;
                 handler.postDelayed(longBack,650);
@@ -388,11 +527,28 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
             }
             return true;
         }
-        if(strip.visible()){
+        if(first){
+            screen.cancelBackConfirmation();
+            rightPending=false;
+        }
+        if(!first && okHeld && (k==KeyEvent.KEYCODE_DPAD_CENTER || k==KeyEvent.KEYCODE_ENTER
+                || k==KeyEvent.KEYCODE_NUMPAD_ENTER)){
+            if(!down)okHeld=false;
+            return true;
+        }
+        if(first)okHeld=false;
+        if(watching() && screen.optionsOpen()){
+            if(k==KeyEvent.KEYCODE_MENU || k==KeyEvent.KEYCODE_SETTINGS){
+                if(first)closeSettings();
+                return true;
+            }
+            return false;
+        }
+        if(strip!=null && strip.visible()){
             strip.resetTimer();
-            if(k==KeyEvent.KEYCODE_MENU || k==KeyEvent.KEYCODE_DPAD_DOWN){
+            if(k==KeyEvent.KEYCODE_MENU || k==KeyEvent.KEYCODE_SETTINGS || k==KeyEvent.KEYCODE_DPAD_DOWN){
                 if(first){
-                    if(k==KeyEvent.KEYCODE_MENU)controls();
+                    if(k!=KeyEvent.KEYCODE_DPAD_DOWN)controls();
                     else recommendations();
                 }
                 return true;
@@ -400,6 +556,13 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
             return false;
         }
         if(browsing()){
+            if(first && (KeyEvent.isGamepadButton(k) || k==KeyEvent.KEYCODE_DPAD_CENTER
+                    || k==KeyEvent.KEYCODE_ENTER || k==KeyEvent.KEYCODE_NUMPAD_ENTER
+                    || k==KeyEvent.KEYCODE_DPAD_LEFT || k==KeyEvent.KEYCODE_DPAD_RIGHT
+                    || k==KeyEvent.KEYCODE_DPAD_UP || k==KeyEvent.KEYCODE_DPAD_DOWN
+                    || k==KeyEvent.KEYCODE_MENU)){
+                (related!=null?related:browser).navigating();
+            }
             if(k==KeyEvent.KEYCODE_MENU && first){
                 android.view.View focused=activity.getCurrentFocus();
                 if(focused!=null)focused.performLongClick();
@@ -410,25 +573,43 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         switch(k){
             case KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                 if(first){
-                    okHeld=false;
                     handler.postDelayed(longOk,ViewConfiguration.getLongPressTimeout());
                 }else if(!down){
                     handler.removeCallbacks(longOk);
-                    if(!okHeld && !e.isCanceled())player.toggle();
+                    if(!okHeld && !e.isCanceled())toggleWithFeedback();
                 }
             }
-            case KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if(down && !current.live() && e.getRepeatCount()%3==0){
+            case KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if(current.live()){
+                    if(first)strip.flashMessage(str(R.string.yt_live_no_seek));
+                }else if(down && e.getRepeatCount()%3==0){
                     int delta=e.getRepeatCount()>8?30:10;
-                    player.seek(k==KeyEvent.KEYCODE_DPAD_LEFT?-delta:delta);
+                    player.seek(-delta);
+                    strip.flashSeek(-delta,position,duration);
                 }
             }
             case KeyEvent.KEYCODE_DPAD_DOWN -> {if(first)recommendations();}
             case KeyEvent.KEYCODE_DPAD_UP -> {if(first)transport();}
+            case KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                // 短按松开才打开设置，连续按键事件只用于快进。
+                if(first)rightPending=true;
+                else if(down && !current.live()){
+                    if(rightPending || e.getRepeatCount()%3==0){
+                        int delta=e.getRepeatCount()>8?30:10;
+                        player.seek(delta);
+                        strip.flashSeek(delta,position,duration);
+                    }
+                    rightPending=false;
+                }else if(!down){
+                    boolean open=rightPending && !e.isCanceled();
+                    rightPending=false;
+                    if(open)controls();
+                }
+            }
             case KeyEvent.KEYCODE_MENU,KeyEvent.KEYCODE_SETTINGS -> {if(first)controls();}
-            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {if(first)player.toggle();}
-            case KeyEvent.KEYCODE_MEDIA_PLAY -> {if(first)player.play();}
-            case KeyEvent.KEYCODE_MEDIA_PAUSE -> {if(first)player.pause();}
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {if(first)toggleWithFeedback();}
+            case KeyEvent.KEYCODE_MEDIA_PLAY -> {if(first){player.play();strip.flashMessage(str(R.string.yt_resumed));}}
+            case KeyEvent.KEYCODE_MEDIA_PAUSE -> {if(first){player.pause();transport();}}
             default -> {return false;}
         }
         return true;

@@ -1,6 +1,7 @@
 package com.xiaomitv.dtmb;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.widget.Toast;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
@@ -17,16 +18,20 @@ import java.util.function.Supplier;
 final class TubeTracks {
     private TubeTracks(){}
 
-    static void show(Activity activity,ExoPlayer exo,int type,int title,Supplier<ExoPlayer> active){
+    static Dialog show(Activity activity,ExoPlayer exo,int type,int title,Supplier<ExoPlayer> active,Runnable onBack){
         List<ChoiceSheet.Option> choices=new ArrayList<>();
         boolean subtitle=type==C.TRACK_TYPE_TEXT;
         var current=exo.getTrackSelectionParameters();
         boolean automatic=subtitle?current.disabledTrackTypes.contains(type)
                 :current.overrides.values().stream().noneMatch(o->o.getType()==type);
-        choices.add(new ChoiceSheet.Option(activity.getString(subtitle?R.string.subtitle_off:R.string.ip_auto),
+        String defaultLabel=activity.getString(subtitle?R.string.subtitle_off:R.string.ip_auto);
+        choices.add(new ChoiceSheet.Option(defaultLabel,
                 automatic,()->{
-            if(exo==active.get())exo.setTrackSelectionParameters(exo.getTrackSelectionParameters()
-                    .buildUpon().clearOverridesOfType(type).setTrackTypeDisabled(type,subtitle).build());
+            if(exo==active.get()){
+                exo.setTrackSelectionParameters(exo.getTrackSelectionParameters()
+                        .buildUpon().clearOverridesOfType(type).setTrackTypeDisabled(type,subtitle).build());
+                Toast.makeText(activity,activity.getString(R.string.yt_switched,defaultLabel),Toast.LENGTH_SHORT).show();
+            }
         }));
         for(Tracks.Group group:exo.getCurrentTracks().getGroups()){
             if(group.getType()!=type)continue;
@@ -39,14 +44,22 @@ final class TubeTracks {
                 String info=f.codecs==null?"":f.codecs;
                 if(f.bitrate>0)info+=String.format(Locale.ROOT,"  %d kbps",f.bitrate/1000);
                 TrackSelectionOverride override=new TrackSelectionOverride(group.getMediaTrackGroup(),i);
+                String chosen=label;
                 choices.add(new ChoiceSheet.Option(label,info,group.isTrackSelected(i),()->{
                     if(exo!=active.get())return;
                     exo.setTrackSelectionParameters(exo.getTrackSelectionParameters().buildUpon()
                             .setTrackTypeDisabled(type,false).setOverrideForType(override).build());
+                    Toast.makeText(activity,activity.getString(R.string.yt_switched,chosen),Toast.LENGTH_SHORT).show();
                 }));
             }
         }
-        if(choices.size()==1)Toast.makeText(activity,R.string.ip_no_data,Toast.LENGTH_SHORT).show();
-        else ChoiceSheet.show(activity,new TvStyle(activity),activity.getString(title),"",choices);
+        if(choices.size()==1){
+            Toast.makeText(activity,R.string.ip_no_data,Toast.LENGTH_SHORT).show();
+            if(onBack!=null)onBack.run();
+            return null;
+        }
+        Dialog dialog=ChoiceSheet.show(activity,new TvStyle(activity),activity.getString(title),"",choices);
+        if(onBack!=null)dialog.setOnCancelListener(d->onBack.run());
+        return dialog;
     }
 }

@@ -104,6 +104,7 @@ final class PhoneServer {
             case "GET /phone.js HTTP/1.1" -> "phone.js";
             case "GET /phone.css HTTP/1.1" -> "phone.css";
             case "GET /youtube.js HTTP/1.1" -> "youtube.js";
+            case "GET /youtube-oauth.html HTTP/1.1" -> "youtube-oauth.html";
             case "GET /center.js HTTP/1.1" -> "center.js";
             case "GET /probes.js HTTP/1.1" -> "probes.js";
             case "GET /center.css HTTP/1.1" -> "center.css";

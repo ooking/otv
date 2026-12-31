@@ -13,6 +13,24 @@
 | 节目指南布局、遥控导航、按时间查找节目 | `GuideGrid`、`GuideTimeline` |
 | 节目提醒排程、持久化与提示 | `ReminderSchedule`、`ProgramReminders` |
 | 直播时钟与位置偏好 | `PlaybackClock` |
+| 电视代理面板、订阅刷新、节点延时 | `ProxyPanel`、`ProxyNodeList`、`IptvCatalog`、`ProbeSession`、`IptvProbe` |
+
+电视的「视频线路」和「网络与代理」共用 `ProxyPanel`。电视面板和手机管理各自持有 `ProbeSession`，每个会话串行执行检测，可独立取消。节点检测使用 `IptvNetwork.probeClient`，不写播放历史 `RouteHistory`。订阅 ID 或更新时间改变时，面板丢弃旧结果。
+
+## 加载提示
+
+电视端使用 `OtvLoading.centered`、`inline` 或 `player`，分别适用于页面、行内提示和播放浮层。调用 `setMessage` 更新提示，传入空文本可以只显示图标。播放浮层可用 `setTitle` 单独展示视频名。系统启动预览使用静态 `tv_icon`，应用接管后在图标的橙色屏幕内绘制动画。隐藏或移除组件时停止动画。
+
+手机管理页使用 `otvLoading(message, centered)`，通过 `/icon.png` 复用同一资源。普通异步操作通过 `task` 传入进度文案，完成后由成功或错误提示替换。节目时长、播放进度和检测完成量继续使用进度条。
+
+## 启动与首帧
+
+进入前台时，`MainActivity` 并行查询系统电视输入和读取本地订阅。冷启动优先选择指定启动频道，其次是上次播放成功的频道。返回前台时优先恢复当前频道。只要已确认目标可用，就能先调台，后台继续合并完整列表。没有明确目标时，若没有自定义顺序，可以优先播放首个可见的广播频道。其他回退选择由完整列表决定。
+
+- DTMB 使用本次系统查询返回的频道及输入 ID。IPTV 先读取目标订阅和当前启用的代理配置。YouTube 直播从本地直播库恢复，仍按当前策略解析播放地址。
+- `StartupChannelCache` 只缓存一个 IPTV 原始频道，使用订阅存储的设备密钥加密。读取前校验频道归属、订阅启用状态和更新时间。隐藏频道跳过快速恢复，涉及合并的频道从订阅重新构建。缓存缺失或失效时仍能按正常流程加载。
+- `TvScreen` 在首帧、纯音频就绪、失败或无可用频道时结束启动提示。YouTube 播放沿用自身加载层。频道栏、指南、设置和 IPTV 播放视图按需创建，隐藏的频道栏在下次显示时更新。手机服务在首次绘制后启动，也可由用户主动打开。
+- 日志标签 `OtvStartup` 的 `session` 区分每次进入前台。`elapsed_ms` 从 Activity 实例初始化或再次进入前台开始累计，冷启动不含进程创建前的系统耗时。`first_draw` 表示应用开始首次绘制，`dtmb_query` 和 `catalog_read` 是两项并行任务，`lineup` 表示完整频道合并。`first_frame` 的 `duration_ms` 从最近一次调台开始计算。DTMB 使用系统视频可用回调，IPTV 和 YouTube 直播使用播放器首帧回调。日志不包含频道地址、令牌或代理节点。
 
 ## 频道与播放
 

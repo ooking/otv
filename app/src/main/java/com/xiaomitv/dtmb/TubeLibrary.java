@@ -120,6 +120,44 @@ final class TubeLibrary {
             prefs.edit().putInt("pos_"+v.id,seconds).apply();
     }
 
+    /** 读取本机最近搜索关键词（最多 12 条，按最近使用倒序）。 */
+    List<String> searchHistory() {
+        List<String> result = new ArrayList<>();
+        try {
+            JSONArray raw = new JSONArray(prefs.getString("search_history","[]"));
+            for(int i=0;i<raw.length() && i<12;i++) {
+                String term = raw.optString(i,"").trim();
+                if(!term.isEmpty() && !result.contains(term)) result.add(term);
+            }
+        } catch (JSONException ignored) { }
+        return result;
+    }
+
+    void recordSearch(String term) {
+        String clean = term==null ? "" : term.trim();
+        if(clean.isEmpty() || clean.contains("://")) return;
+        if(clean.length()>120) clean = clean.substring(0,120);
+        List<String> entries = new ArrayList<>(searchHistory());
+        entries.remove(clean);
+        entries.add(0,clean);
+        if(entries.size()>12) entries = entries.subList(0,12);
+        JSONArray json = new JSONArray();
+        for(String s:entries) json.put(s);
+        prefs.edit().putString("search_history",json.toString()).apply();
+    }
+
+    void removeSearch(String term) {
+        List<String> entries = new ArrayList<>(searchHistory());
+        if(!entries.remove(term)) return;
+        JSONArray json = new JSONArray();
+        for(String s:entries) json.put(s);
+        prefs.edit().putString("search_history",json.toString()).apply();
+    }
+
+    void clearSearchHistory() {
+        prefs.edit().remove("search_history").apply();
+    }
+
     List<TvListings.Channel> channels() {
         List<TvListings.Channel> result=new ArrayList<>();
         for(Video v:list(Shelf.LIVE)) {

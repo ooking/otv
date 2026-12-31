@@ -39,7 +39,7 @@ final class PhoneCenter {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile boolean closed;
-    private IptvProbe probing;
+    private final ProbeSession probes;
     private final TubePhone youtube;
 
     PhoneCenter(MainActivity activity,SharedPreferences prefs,TvScreen screen,ProgramGuide guide,
@@ -56,6 +56,7 @@ final class PhoneCenter {
         this.broadcast = broadcast;
         this.internet = internet;
         this.catalog = catalog;
+        probes = new ProbeSession(catalog.network, worker);
         this.visible = visible;
         this.current = current;
         this.step = step;
@@ -69,7 +70,7 @@ final class PhoneCenter {
 
     void close() {
         closed = true;
-        if (probing != null) probing.cancel();
+        probes.cancel();
         worker.shutdownNow();
     }
 
@@ -167,10 +168,7 @@ final class PhoneCenter {
             }
             case "probe" -> probe(command,all,result);
             case "cancelProbe" -> {
-                if (probing != null && probing.ticket == command.getLong("ticket")) {
-                    probing.cancel();
-                    probing = null;
-                }
+                probes.cancel(command.getLong("ticket"));
                 result.complete(new JSONObject());
             }
             case "backup" -> {
@@ -223,8 +221,11 @@ final class PhoneCenter {
                 TvTheme.saveCorner(prefs, matched);
                 screen.applyTheme();
             }
-            case "startup" -> prefs.edit().putLong("startup_channel",
-                    "-1".equals(value) ? -1 : find(visible.get(),value).id()).apply();
+            case "startup" -> {
+                Channel selected = "-1".equals(value) ? null : find(visible.get(), value);
+                prefs.edit().putLong("startup_channel", selected == null ? -1 : selected.id()).apply();
+                catalog.remember(selected == null ? current.get() : selected);
+            }
             case "compat" -> {
                 if (!broadcast.supportsXiaomiAudio()) throw new IllegalArgumentException();
                 boolean enabled = Boolean.parseBoolean(value);
@@ -336,7 +337,7 @@ final class PhoneCenter {
     }
 
     private void probe(JSONObject cmd, List<Channel> all, CompletableFuture<JSONObject> result) throws Exception {
-        if (probing != null) throw new IllegalStateException();
+        if (probes.busy()) throw new IllegalStateException();
         var feed = catalog.feed(Long.parseLong(cmd.getString("feed")));
         Channel channel = null;
         if (cmd.has("channel")) {
@@ -363,21 +364,12 @@ final class PhoneCenter {
             source = cmd.optInt("source",preferred);
         }
         long ticket = cmd.getLong("ticket");
-        IptvProbe job = new IptvProbe(catalog.network,feed,channel,source,ticket,profile,node);
-        probing = job;
-        worker.execute(() -> {
-            try {
-                JSONObject answer = job.run();
-                main.post(() -> {
-                    if (probing == job) probing = null;
-                    result.complete(answer);
-                });
-            } catch (Exception error) {
-                main.post(() -> {
-                    if (probing == job) probing = null;
-                    result.completeExceptionally(error);
-                });
-            }
-        });
+        if (node != null && channel == null) {
+            probes.nodes(profile, java.util.Collections.singletonList(node), ticket,
+                    (name, answer) -> result.complete(answer));
+        } else {
+            probes.run(new IptvProbe(catalog.network, feed, channel, source, ticket, profile, node),
+                    result::complete);
+        }
     }
 }

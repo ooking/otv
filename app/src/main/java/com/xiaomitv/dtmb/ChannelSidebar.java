@@ -67,6 +67,7 @@ final class ChannelSidebar {
 
     private final LinearLayout emptyContainer;
     private final TextView emptyText;
+    private final OtvLoading channelLoading;
     private final Button emptyActionBtn;
     private Runnable emptyAction;
 
@@ -144,6 +145,8 @@ final class ChannelSidebar {
         emptyContainer.setPadding(style.dp(4), style.dp(12), style.dp(4), style.dp(8));
         emptyContainer.setVisibility(View.GONE);
 
+        channelLoading = OtvLoading.inline(context, style, "");
+        emptyContainer.addView(channelLoading, new LinearLayout.LayoutParams(-1, -2));
         emptyText = style.text(16, 0xd8e0ecff, false);
         emptyContainer.addView(emptyText, new LinearLayout.LayoutParams(-1, -2));
 
@@ -174,12 +177,7 @@ final class ChannelSidebar {
         scroll.addView(cardsContainer, new LinearLayout.LayoutParams(-2, -2));
         view.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView link = style.text(13, TvStyle.TEXT, true);
-        link.setGravity(Gravity.CENTER);
-        link.setText(R.string.yt_link);
-        link.setOnClickListener(v -> actions.youtube());
-        link.setFocusable(false);
-        view.addView(link, new LinearLayout.LayoutParams(-1, style.dp(24)));
+        view.addView(youtubeHint(), new LinearLayout.LayoutParams(-1, style.dp(24)));
 
         View.OnKeyListener topRowDownListener = (v, keyCode, event) -> {
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && event.getAction() == KeyEvent.ACTION_DOWN) {
@@ -203,13 +201,40 @@ final class ChannelSidebar {
         });
     }
 
+    private View youtubeHint() {
+        LinearLayout link = new LinearLayout(context);
+        link.setOrientation(LinearLayout.HORIZONTAL);
+        link.setGravity(Gravity.CENTER);
+        link.setContentDescription(context.getString(R.string.yt_link));
+        link.setOnClickListener(v -> actions.youtube());
+        link.setFocusable(false);
+
+        TextView arrow = style.text(16, TvStyle.TEXT, true);
+        arrow.setText("↓");
+        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        link.addView(arrow);
+
+        ImageView logo = new ImageView(context);
+        logo.setImageResource(R.drawable.ic_youtube);
+        logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(style.dp(28), style.dp(20));
+        params.leftMargin = params.rightMargin = style.dp(8);
+        link.addView(logo, params);
+
+        TextView label = style.text(13, TvStyle.TEXT, true);
+        label.setText(R.string.yt_quick_view);
+        label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        link.addView(label);
+        return link;
+    }
+
     /** 主题色、窗口透明度或圆角切换时即时刷新样式 */
     void applyTheme() {
         groupBar.refreshTheme();
         style.capsuleSurface(browseBtn);
         style.capsuleSurface(guideBtn);
         style.capsuleSurface(optionsBtn);
-        if (!channels.isEmpty()) {
+        if (view.getVisibility() == View.VISIBLE && !channels.isEmpty()) {
             int center = 0;
             long targetId = selectedId != -1 ? selectedId : playingId;
             for (int i = 0; i < channels.size(); i++) {
@@ -258,7 +283,10 @@ final class ChannelSidebar {
         TvScreen.EmptyState effectiveEmpty = onlyFavorites && channels.isEmpty()
                 ? TvScreen.EmptyState.messageOnly(context.getString(R.string.empty_no_favorites))
                 : emptyState;
-        emptyText.setText(effectiveEmpty.message());
+        channelLoading.setVisibility(effectiveEmpty.loading() ? View.VISIBLE : View.GONE);
+        emptyText.setVisibility(effectiveEmpty.loading() ? View.GONE : View.VISIBLE);
+        if (effectiveEmpty.loading()) channelLoading.setMessage(effectiveEmpty.message());
+        else emptyText.setText(effectiveEmpty.message());
         emptyAction = effectiveEmpty.action();
         boolean showAction = channels.isEmpty() && effectiveEmpty.hasAction();
         emptyActionBtn.setText(effectiveEmpty.actionLabel());

@@ -1,0 +1,25 @@
+<resources>
+    <string name="proxy_on">Clash 已开启</string>
+    <string name="proxy_off">代理已关 · 直连</string>
+    <string name="proxy_subscription">Clash 订阅与总开关</string>
+    <string name="proxy_choose">选择订阅</string>
+    <string name="proxy_empty">从左侧选择订阅，或用手机扫码添加 Clash 订阅。</string>
+    <string name="proxy_pick_hint">确定键选用线路　 → 键测试单个节点</string>
+    <string name="proxy_test_hint">按确定键测试单个节点</string>
+    <string name="proxy_meta">%1$d 个节点 · 更新于 %2$s</string>
+    <string name="proxy_sort">按延时排序</string>
+    <string name="proxy_original">恢复订阅顺序</string>
+    <string name="proxy_note">HTTPS 204 · www.gstatic.com · 测试不会切换播放线路</string>
+    <string name="proxy_enable">启用此订阅 · %1$d 个节点</string>
+    <string name="proxy_disable">关闭代理总开关</string>
+    <string name="proxy_direct">YouTube 和 IPTV 将改为直连</string>
+    <string name="proxy_scope">这里的选择同时影响 YouTube 和 IPTV。更换订阅后，YouTube 和全局默认线路中指定的节点会改为自动选节点。</string>
+    <string name="proxy_changed">订阅已变更</string>
+    <string name="proxy_updated">订阅更新成功 · 共 %1$d 个节点</string>
+    <string name="proxy_failed">连接失败</string>
+    <string name="proxy_stop">停止测试</string>
+    <string name="proxy_stopped">测试已停止，已保留完成的结果</string>
+    <string name="proxy_testing">测试中…</string>
+    <string name="proxy_progress">正在测试 %1$d/%2$d · 已通过 %3$d 个 · %4$s</string>
+    <string name="proxy_done">%1$d / %2$d 个节点通过测试 · HTTPS 204 · www.gstatic.com</string>
+</resources>

@@ -20,7 +20,7 @@ final class TubeAccount {
     interface Listener {
         void changed();
         void failed(int message);
-        void deviceCode(String url,String code);
+        void deviceCode(String url,String code,long expiresAtMs);
         void connected();
     }
     interface Action {void run(TubeApi api)throws Exception;}
@@ -49,9 +49,14 @@ final class TubeAccount {
     boolean configured(){
         return prefs.contains("client") || valid(BuildConfig.YOUTUBE_TV_CLIENT_ID,BuildConfig.YOUTUBE_TV_CLIENT_SECRET);
     }
+    static boolean validId(String id){
+        return id!=null && id.matches("[A-Za-z0-9_-]{3,256}\\.apps\\.googleusercontent\\.com");
+    }
+    static boolean validSecret(String secret){
+        return secret!=null && secret.matches("[A-Za-z0-9._-]{3,512}");
+    }
     static boolean valid(String id,String secret){
-        return id.matches("[A-Za-z0-9_-]{3,256}\\.apps\\.googleusercontent\\.com")
-                && secret.matches("[A-Za-z0-9._-]{3,512}");
+        return validId(id) && validSecret(secret);
     }
     boolean signedIn(){return prefs.contains("session");}
     boolean editable(){return signedIn() && prefs.getBoolean("edit",false);}
@@ -103,10 +108,23 @@ final class TubeAccount {
     }
 
     void configure(String id,String secret,Runnable done){
-        if(signedIn() || !valid(id,secret)){listener.failed(R.string.yt_client_error);return;}
+        configure(id,secret,done,null);
+    }
+
+    void configure(String id,String secret,Runnable done,Runnable onError){
+        if(signedIn() || !valid(id,secret)){
+            if(onError!=null)onError.run();
+            else listener.failed(R.string.yt_client_error);
+            return;
+        }
+        if(busy()){
+            if(onError!=null)onError.run();
+            else listener.failed(R.string.yt_syncing);
+            return;
+        }
         start(api->{
             String encrypted=encrypt(new JSONObject().put("id",id).put("secret",secret));
-            return ()->{prefs.edit().putString("client",encrypted).apply();done.run();};
+            return ()->{prefs.edit().putString("client",encrypted).apply();if(done!=null)done.run();};
         });
     }
 
@@ -126,7 +144,7 @@ final class TubeAccount {
             String code=device.getString("user_code");
             long end=SystemClock.elapsedRealtime()+Math.min(3600,device.getInt("expires_in"))*1000L;
             long delay=Math.max(5,device.optInt("interval",5))*1000L;
-            main.post(()->{if(job==api)listener.deviceCode(url,code);});
+            main.post(()->{if(job==api)listener.deviceCode(url,code,end);});
             while(SystemClock.elapsedRealtime()+delay<end){
                 Thread.sleep(delay);
                 if(SystemClock.elapsedRealtime()>=end)break;

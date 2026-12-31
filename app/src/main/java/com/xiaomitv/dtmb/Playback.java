@@ -23,8 +23,10 @@ final class Playback {
     static final String TAG = "DtmbPlayback";
 
     interface Listener {
+        void onLoading(String message);
         void onStatus(String status);
         void onTuning(long channel, boolean switching);
+        void onFirstFrame();
         void onTuneReady(long channel, String notice);
         void onTuneFailed();
         void onPreviewInvalidated(long channel, boolean blocked);
@@ -118,7 +120,16 @@ final class Playback {
                 } else if (tuning && reason == TvInputManager.VIDEO_UNAVAILABLE_REASON_INSUFFICIENT_RESOURCE) {
                     failTune(message);
                 } else {
-                    setState(message, tuning ? "" : message);
+                    if (tuning) {
+                        // Keep the original tuning indicator until completion or failure.
+                        state = message;
+                    } else if (reason == TvInputManager.VIDEO_UNAVAILABLE_REASON_TUNING
+                            || reason == TvInputManager.VIDEO_UNAVAILABLE_REASON_BUFFERING) {
+                        state = message;
+                        listener.onLoading(message);
+                    } else {
+                        setState(message, message);
+                    }
                     syncXiaomiAudio(false);
                     if (!tuning) updatePlaybackActive(audioOnly);
                 }
@@ -158,8 +169,12 @@ final class Playback {
                 if (!isActive(inputId) || !contentBlocked) return;
                 contentBlocked = false;
                 String message = context.getString(R.string.playback_buffering);
-                setState(videoAvailable ? context.getString(R.string.playback_video_ready) : message,
-                        videoAvailable ? "" : message);
+                if (videoAvailable) {
+                    setState(context.getString(R.string.playback_video_ready), "");
+                } else {
+                    state = message;
+                    listener.onLoading(message);
+                }
                 applyVolume("content_allowed");
                 reconcileTracks();
                 if (videoAvailable) {
@@ -329,8 +344,8 @@ final class Playback {
         audioTrackCount = 0;
         boolean switching = lastReadyChannel != -1;
         if (!switching) updatePlaybackActive(false);
-        setState(context.getString(R.string.playback_tuning),
-                switching ? "" : context.getString(R.string.playback_connecting));
+        state = context.getString(R.string.playback_tuning);
+        listener.onLoading(context.getString(switching ? R.string.overlay_tuning : R.string.playback_connecting));
         listener.onTuning(id, switching);
 
         // Give the window a frame to draw the transition before the tuner can clear its surface.
@@ -360,6 +375,7 @@ final class Playback {
             startTune(next, nextInput);
             return;
         }
+        if (videoAvailable) listener.onFirstFrame();
         lastReadyChannel = channelId;
         lastReadyInputId = activeInputId;
         long ready = channelId;

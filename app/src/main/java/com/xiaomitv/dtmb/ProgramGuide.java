@@ -49,6 +49,7 @@ final class ProgramGuide {
     private CancellationSignal query;
     private long lastRefresh = -MIN_REFRESH_INTERVAL;
     private long scheduledAt = Long.MAX_VALUE;
+    private boolean initialReadQueued;
     private boolean active;
     private boolean closed;
     private boolean refreshPending;
@@ -65,10 +66,13 @@ final class ProgramGuide {
         resolver = context.getContentResolver();
         mtk = new MtkProgramListings(resolver);
         cache = new GuideCache(context.getApplicationContext());
-        worker.execute(this::publishCache);
     }
 
     void start() {
+        if (!initialReadQueued) {
+            initialReadQueued = true;
+            worker.execute(this::publishCache);
+        }
         active = true;
         requestRefresh(0);
         handler.removeCallbacks(poll);

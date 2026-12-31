@@ -85,7 +85,7 @@
     <string name="exit_question">確定退出 OTV 嗎？</string>
     <string name="exit_press_again">再按一次返回鍵退出 OTV</string>
     <string name="exit_app">退出</string>
-    <string name="options_phone_footer">訂閱、代理與頻道排序請在手機端完成</string>
+    <string name="options_phone_footer">新增訂閱與頻道排序請在手機端完成</string>
     <string name="phone_qr_caption">手機掃碼直達該頁面</string>
     <string name="phone_browser_url_label">或手機瀏覽器直接輸入網址</string>
     <string name="phone_pair_code_label">6 位配對碼（3 分鐘有效）</string>

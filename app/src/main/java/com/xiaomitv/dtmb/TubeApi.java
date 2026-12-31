@@ -44,7 +44,9 @@ final class TubeApi {
         OkHttpClient active=client;
         if(active!=null){
             active.dispatcher().cancelAll();
-            active.connectionPool().evictAll();
+            active.dispatcher().executorService().execute(() -> {
+                try { active.connectionPool().evictAll(); } catch (Throwable ignored) {}
+            });
         }
     }
 

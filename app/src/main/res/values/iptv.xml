@@ -85,7 +85,7 @@
     <string name="exit_question">Exit OTV?</string>
     <string name="exit_press_again">Press Back again to exit OTV</string>
     <string name="exit_app">Exit</string>
-    <string name="options_phone_footer">Manage subscriptions, proxy &amp; sorting on your phone</string>
+    <string name="options_phone_footer">Add subscriptions and sort channels on your phone</string>
     <string name="phone_qr_caption">Scan with phone to open</string>
     <string name="phone_browser_url_label">Or open this URL in phone browser</string>
     <string name="phone_pair_code_label">6-digit code (valid 3 min)</string>

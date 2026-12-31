@@ -28,6 +28,7 @@ final class TubePhone {
         if(op.equals("search")){
             String query=cmd.getString("query").trim();
             if(query.isEmpty() || query.length()>120)throw new IllegalArgumentException();
+            tube.library.recordSearch(query);
             tube.catalog.load(query,"",TubeCatalog.Feed.SEARCH,found->{
                 if(found==null){reply.completeExceptionally(new IllegalStateException());return;}
                 results=found;
@@ -38,6 +39,25 @@ final class TubePhone {
         }
         switch(op){
             case "list" -> {reply.complete(items(tube.library.list(Shelf.valueOf(cmd.getString("shelf")))));return;}
+            case "oauth_status" -> {
+                reply.complete(new JSONObject()
+                        .put("configured",tube.oauthConfigured())
+                        .put("signedIn",tube.oauthSignedIn()));
+                return;
+            }
+            case "oauth_config" -> {
+                String clientId=cmd.optString("clientId","").trim();
+                String clientSecret=cmd.optString("clientSecret","").trim();
+                if(tube.oauthSignedIn() || !TubeAccount.valid(clientId,clientSecret))
+                    throw new IllegalArgumentException();
+                tube.configureOAuth(clientId,clientSecret,
+                        ()->{
+                            try{reply.complete(new JSONObject().put("configured",true));}
+                            catch(Exception invalid){reply.completeExceptionally(invalid);}
+                        },
+                        ()->reply.completeExceptionally(new IllegalStateException()));
+                return;
+            }
             case "play" -> tube.play(resolve(cmd.getString("video")));
             case "tv" -> tube.television();
             case "add","remove" -> {

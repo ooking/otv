@@ -152,12 +152,12 @@ const probes = (() => {
         const queue=only?[only]:items.filter(i=>!retry || (i.answer && !i.answer.ok));
         if (!queue.length) return;
         const progress=meter(0,queue.length);
-        const status=el('div','probe-status');
+        const status=el('span','probe-status');
         status.setAttribute('role','status');
         const recent=list();
         const job={items};
         show('正在检测','停止',()=>finish(job,'检测已停止，保留已完成的结果。'),
-            append(el('div','probe-progress'),status,progress),recent,
+            append(el('div','probe-progress'),otvLoading(status),progress),recent,
             foot('关闭面板会停止检测。请保持页面在前台。'));
         running=job;
         let passed=0;

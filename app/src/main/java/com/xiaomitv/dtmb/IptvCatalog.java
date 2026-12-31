@@ -28,6 +28,9 @@ final class IptvCatalog {
     }
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final IptvStore store;
+    private final StartupChannelCache cache;
+    private boolean loading;
+    private long priorityTarget = -1;
     final IptvNetwork network;
     final GuideSources sources;
     private final Runnable changed;
@@ -35,6 +38,7 @@ final class IptvCatalog {
     private final SharedPreferences prefs;
     private final ProgramGuide guide;
     private final Consumer<Integer> message;
+    private Runnable updateListener;
     private final Set<Long> updating = new HashSet<>();
     private volatile boolean closed;
     private boolean active;
@@ -44,6 +48,7 @@ final class IptvCatalog {
     IptvCatalog(Context context, SharedPreferences prefs, Handler handler, ProgramGuide guide,
                 Runnable changed, Consumer<Integer> message) {
         store = new IptvStore(context);
+        cache = new StartupChannelCache(context, store);
         network = new IptvNetwork(context, prefs);
         this.prefs = prefs;
         this.handler = handler;
@@ -59,16 +64,69 @@ final class IptvCatalog {
         return null;
     }
 
-    void start() {
+    boolean canRestore(long target) {
+        return ready || (target != -1 && priorityTarget == target
+                && (!prefs.getBoolean("proxy_enabled", false) || network.activeProfile() != null));
+    }
+
+    TvListings.Channel startupChannel(long target) {
+        for (var feed : feeds) {
+            if (feed.proxy() || !feed.enabled()) continue;
+            var channel = ChannelEdits.forStartup(feed.channels(), target, prefs);
+            if (channel != null) return channel;
+        }
+        return null;
+    }
+
+    void remember(TvListings.Channel target) {
+        if (!ready || closed) return;
+        IptvStore.Feed feed = target != null && target.iptv() && !target.youtube() ? feed(target.feed()) : null;
+        long id = target == null ? -1 : target.id();
+        worker.execute(() -> cache.save(id, feed));
+    }
+
+    void start(long target, StartupTrace trace) {
         active = true;
-        if (ready) schedule();
-        else worker.execute(() -> {
+        if (ready) {
+            schedule();
+            return;
+        }
+        if (loading) return;
+        loading = true;
+        worker.execute(() -> {
+            long started = StartupTrace.now();
+            IptvStore.Priority priority = null;
+            if (target >= IptvStore.CHANNEL_BIT) {
+                try {
+                    var first = store.priority(target, prefs, cache);
+                    priority = first;
+                    post(() -> {
+                        trace.duration(first.partialFeed() == -1 ? "priority_feed" : "channel_cache", started);
+                        priorityTarget = target;
+                        feeds = first.feeds();
+                        network.setFeeds(feeds);
+                        changed.run();
+                    });
+                } catch (Exception ignored) {
+                    // A fast path failure must not prevent normal startup.
+                }
+            }
             List<IptvStore.Feed> snapshot;
-            try { snapshot = store.load(); }
+            try { snapshot = store.load(priority); }
             catch (Exception error) {
-                post(() -> { ready = true; changed.run(); message.accept(R.string.ip_read_error); });
+                post(() -> {
+                    loading = false;
+                    priorityTarget = -1;
+                    feeds = Collections.emptyList();
+                    network.setFeeds(feeds);
+                    ready = true;
+                    trace.duration("catalog_error", started);
+                    changed.run();
+                    message.accept(R.string.ip_read_error);
+                });
                 return;
             }
+            trace.duration("catalog_read", started);
             // Optional presets must never prevent access to existing subscriptions.
             try { store.addDefaults(snapshot,prefs); }
             catch (Exception error) { post(() -> message.accept(R.string.ip_read_error)); }
@@ -171,13 +229,24 @@ final class IptvCatalog {
 
     void confirm(Preview preview, Consumer<Boolean> done) {
         if (!updating.add(preview.draft().id())) { done.accept(false); return; }
+        notifyUpdateState();
         worker.execute(() -> save(preview, true, done));
     }
+
+    void onUpdateState(Runnable listener) { updateListener = listener; }
+
+    private void notifyUpdateState() {
+        if (updateListener != null) updateListener.run();
+    }
+
+    boolean updating(long id) { return updating.contains(id); }
+    boolean updateFailed(long id) { return prefs.getBoolean("failed_" + id, false); }
 
     void update(IptvStore.Feed f, boolean notify) { update(f, notify, ok -> {}); }
 
     void update(IptvStore.Feed f, boolean notify, Consumer<Boolean> done) {
         if (!updating.add(f.id())) { done.accept(false); return; }
+        notifyUpdateState();
         prefs.edit().putLong("attempt_" + f.id(), System.currentTimeMillis()).apply();
         worker.execute(() -> {
             if (closed) return;
@@ -191,8 +260,9 @@ final class IptvCatalog {
     private void failed(long id, boolean notify, Consumer<Boolean> done) {
         post(() -> {
             updating.remove(id);
-            done.accept(false);
             prefs.edit().putBoolean("failed_" + id, true).apply();
+            notifyUpdateState();
+            done.accept(false);
             if (notify) message.accept(R.string.ip_update_failed);
         });
     }
@@ -217,11 +287,14 @@ final class IptvCatalog {
 
     private void publish(List<IptvStore.Feed> snapshot, long updated) {
         post(() -> {
+            loading = false;
+            priorityTarget = -1;
             feeds = snapshot;
             network.setFeeds(snapshot);
             ready = true;
             if (updated != 0) updating.remove(updated);
             if (updated != 0) prefs.edit().remove("failed_" + updated).apply();
+            notifyUpdateState();
             changed.run();
             schedule();
             IptvStore.Feed f = feed(updated);

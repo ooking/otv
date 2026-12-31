@@ -20,6 +20,15 @@ function el(tag, cls, text) {
 }
 function append(parent, ...children) { parent.append(...children); return parent; }
 function list(...children) { return append(el('div','list'),...children); }
+function otvLoading(message='', centered=false) {
+    const view = el('span', centered ? 'otv-loading centered' : 'otv-loading');
+    const logo = append(el('span','otv-logo'),el('i'));
+    logo.setAttribute('aria-hidden','true');
+    view.append(logo);
+    if (message) view.append(message);
+    if (centered) view.setAttribute('role','status');
+    return view;
+}
 function title(text) { return el('h2','',text); }
 function foot(text) { return el('p','foot',text); }
 function row(text, sub, fn, value, cls='') {
@@ -28,7 +37,7 @@ function row(text, sub, fn, value, cls='') {
     const label = el('span','txt',text);
     if (sub) label.append(el('span','sub',sub));
     line.append(label);
-    if (value) line.append(el('span','val',value));
+    if (value) line.append(append(el('span','val'),value));
     if (fn) {
         line.onclick = fn;
         if (!cls) line.append(el('span','chev','›'));
@@ -76,12 +85,13 @@ function picker(text,options,current,fn) {
     line.append(select);
     return line;
 }
-function toast(text,sticky=false) {
+function toast(text,loading=false) {
     clearTimeout(toastTimer);
     const box = $('.toast');
-    box.textContent = text;
+    if (loading && text) box.replaceChildren(otvLoading(text));
+    else box.textContent = text;
     box.classList.toggle('on',!!text);
-    if (!sticky) toastTimer = setTimeout(() => box.classList.remove('on'),2800);
+    if (!loading) toastTimer = setTimeout(() => box.classList.remove('on'),2800);
 }
 function show(text,button,fn,...children) {
     openSheet({title:text, button, onDone:fn, children});
@@ -193,7 +203,7 @@ async function task(fn,message='正在保存…',error='操作未完成，请检
     if (busy || ended) return;
     busy = true;
     document.body.classList.add('busy');
-    toast(message,true);
+    if (message) toast(message,true);
     try {
         const success = await fn();
         toast(success || '');
@@ -249,6 +259,19 @@ function quickSave(action, data, okText='', onError) {
         }
     });
     return writeChain;
+}
+async function saveChannel(button, data, confirmation) {
+    const icon = button.textContent;
+    button.disabled = true;
+    button.setAttribute('aria-busy','true');
+    button.replaceChildren(otvLoading());
+    try {
+        await quickSave('channel',data,confirmation);
+    } finally {
+        button.textContent = icon;
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+    }
 }
 function clearBatch() {
     picking = false;
@@ -843,16 +866,14 @@ function channels(editing) {
                     favBtn.type = 'button';
                     favBtn.setAttribute('aria-label', c.favorite ? '取消收藏' : '收藏');
                     favBtn.onclick = () => {
-                        favBtn.classList.add('pending');
-                        quickSave('channel',{id:c.id,favorite:!c.favorite}, c.favorite ? '已取消收藏' : '已收藏');
+                        saveChannel(favBtn,{id:c.id,favorite:!c.favorite}, c.favorite ? '已取消收藏' : '已收藏');
                     };
 
                     const visBtn = el('button','icon-btn' + (c.hidden ? ' hide-on' : ''), c.hidden ? '⊘' : '◉');
                     visBtn.type = 'button';
                     visBtn.setAttribute('aria-label', c.hidden ? '恢复显示' : '隐藏频道');
                     visBtn.onclick = () => {
-                        visBtn.classList.add('pending');
-                        quickSave('channel',{id:c.id,hidden:!c.hidden}, c.hidden ? '已恢复显示' : '已隐藏');
+                        saveChannel(visBtn,{id:c.id,hidden:!c.hidden}, c.hidden ? '已恢复显示' : '已隐藏');
                     };
 
                     const upBtn = el('button','icon-btn','↑');
@@ -860,8 +881,7 @@ function channels(editing) {
                     upBtn.disabled = index === 0;
                     upBtn.setAttribute('aria-label','上移一位');
                     upBtn.onclick = () => {
-                        upBtn.classList.add('pending');
-                        quickSave('channel',{id:c.id,index:index-1});
+                        saveChannel(upBtn,{id:c.id,index:index-1});
                     };
 
                     const downBtn = el('button','icon-btn','↓');
@@ -869,8 +889,7 @@ function channels(editing) {
                     downBtn.disabled = index === state.channels.length - 1;
                     downBtn.setAttribute('aria-label','下移一位');
                     downBtn.onclick = () => {
-                        downBtn.classList.add('pending');
-                        quickSave('channel',{id:c.id,index:index+1});
+                        saveChannel(downBtn,{id:c.id,index:index+1});
                     };
 
                     ops.append(favBtn, visBtn, upBtn, downBtn);
@@ -930,4 +949,6 @@ task(async () => {
         navigate(initial === 'clash' ? 'proxy' : Object.prototype.hasOwnProperty.call(tabs, initial) ? initial : 'home');
         if (initial === 'clash' || initial === 'add') form(initial === 'clash');
     }
-},'正在连接电视…','暂时无法读取设置，请保持电视打开 OTV 并刷新页面。');
+},'','暂时无法读取设置，请保持电视打开 OTV 并刷新页面。').finally(() => {
+    if ($('#model .otv-loading')) $('#model').textContent = '尚未连接电视';
+});

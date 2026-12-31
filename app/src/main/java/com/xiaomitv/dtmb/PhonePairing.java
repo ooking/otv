@@ -102,7 +102,9 @@ final class PhonePairing {
     private String origin() { return "http://" + bound.getHostAddress() + ":" + PORT; }
 
     /** 展示 tvOS 风格双栏扫码配对卡片（左：纯白圆角二维码托盘，右：大号网址、配对码与指引） */
-    void show(String tab) {
+    void show(String tab) { show(tab, null); }
+
+    void show(String tab, Runnable onBack) {
         dismiss();
         TvStyle style = new TvStyle(activity);
 
@@ -156,7 +158,10 @@ final class PhonePairing {
         rightCol.addView(headRow);
 
         TextView subtitle = style.text(13, TvStyle.MUTED, false);
-        subtitle.setText(R.string.ip_preparing);
+        subtitle.setVisibility(View.GONE);
+        OtvLoading preparing = OtvLoading.inline(activity, style, activity.getString(R.string.ip_preparing));
+        preparing.setPadding(0, style.dp(6), 0, style.dp(14));
+        rightCol.addView(preparing);
         subtitle.setLineSpacing(style.dp(3), 1f);
         subtitle.setPadding(0, style.dp(6), 0, style.dp(14));
         rightCol.addView(subtitle);
@@ -217,6 +222,12 @@ final class PhonePairing {
 
         Dialog prompt = TvComponents.ModalCard.show(activity, style, root, 680);
         dialog = prompt;
+        if (onBack != null) {
+            closeBtn.setOnClickListener(v -> prompt.cancel());
+            prompt.setOnCancelListener(d -> {
+                if (!closed && dialog == prompt) onBack.run();
+            });
+        }
         prompt.setOnDismissListener(d -> { if (dialog == prompt) dismiss(); });
         root.post(closeBtn::requestFocus);
 
@@ -233,6 +244,8 @@ final class PhonePairing {
                     qrImage.setImageBitmap(qr);
                     urlValue.setText(url);
                     codeValue.setText(formatCode(code));
+                    preparing.setVisibility(View.GONE);
+                    subtitle.setVisibility(View.VISIBLE);
                     subtitle.setText(connected()
                             ? R.string.phone_pair_sub_connected
                             : R.string.phone_pair_sub_new);
@@ -241,6 +254,8 @@ final class PhonePairing {
             } catch (Exception unavailable) {
                 main.post(() -> {
                     if (!closed && dialog == prompt) {
+                        preparing.setVisibility(View.GONE);
+                        subtitle.setVisibility(View.VISIBLE);
                         subtitle.setText(R.string.ip_pair_error);
                         urlValue.setText("—");
                         codeValue.setText("------");

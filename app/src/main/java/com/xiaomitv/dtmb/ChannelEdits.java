@@ -20,6 +20,19 @@ import java.util.Set;
 final class ChannelEdits {
     private ChannelEdits() {}
 
+    // Merges stay within one feed. Ordinary channels need only their own presentation overrides.
+    static Channel forStartup(List<Channel> channels, long target, SharedPreferences prefs) {
+        for (Channel c : channels) {
+            if (c.id() != target) continue;
+            if (!prefs.contains("merge_" + target) && !prefs.getBoolean("merged_" + target, false)) {
+                return decorate(Collections.singletonList(c), prefs).get(0);
+            }
+            for (Channel edited : decorate(channels, prefs)) if (edited.id() == target) return edited;
+            break;
+        }
+        return null;
+    }
+
     static List<Channel> decorate(List<Channel> raw,SharedPreferences prefs) {
         Map<String,?> values = prefs.getAll();
         Map<Long,Channel> index = new HashMap<>();

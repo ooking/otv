@@ -40,6 +40,7 @@ import java.util.function.Function;
 final class TvScreen {
     interface Actions {
         void select(Channel channel);
+        void renderChannels();
         void filter();
         void browse();
         void youtube();
@@ -54,7 +55,15 @@ final class TvScreen {
         void programDetails(Channel channel, Program program);
     }
 
-    record EmptyState(String message, String actionLabel, int iconRes, Runnable action) {
+    record EmptyState(String message, String actionLabel, int iconRes, Runnable action, boolean loading) {
+        EmptyState(String message, String actionLabel, int iconRes, Runnable action) {
+            this(message, actionLabel, iconRes, action, false);
+        }
+
+        static EmptyState loading(String message) {
+            return new EmptyState(message, "", 0, null, true);
+        }
+
         static EmptyState messageOnly(String message) {
             return new EmptyState(message, "", 0, null);
         }
@@ -82,18 +91,25 @@ final class TvScreen {
 
     final TvView video;
     final FrameLayout tubePlayer, tubeOverlay;
-    final androidx.media3.ui.PlayerView stream;
+    private androidx.media3.ui.PlayerView stream;
+    private final Actions actions;
+    private final ChannelPreviews previews;
+    private final ProgramReminders reminders;
+    private final OtvLoading startup;
+    private OtvLoading playbackLoading;
+    private boolean starting;
+    private boolean channelsDirty = true;
     final PlaybackClock clock;
 
     private final Activity activity;
     final TvStyle style;
     private final FrameLayout root;
-    private final ChannelSidebar sidebar;
-    private final GuideGrid guide;
-    private final FrameLayout optionsBackdrop;
-    private final LinearLayout options;
-    private final LinearLayout quickTilesGrid;
-    private final ListView optionsList;
+    private ChannelSidebar sidebar;
+    private GuideGrid guide;
+    private FrameLayout optionsBackdrop;
+    private LinearLayout options;
+    private LinearLayout quickTilesGrid;
+    private ListView optionsList;
     private final OptionsAdapter optionRows = new OptionsAdapter();
     private final View transition;
     private final ProgramOverlay banner;
@@ -106,21 +122,21 @@ final class TvScreen {
     private View sidebarFocus;
     private int optionSelection;
     private int parentSelection;
-    private final TextView optTitle, optSub, optClock;
-    private final SimpleDateFormat clockFormat;
+    private TextView optTitle, optSub, optClock, optFoot;
+    private SimpleDateFormat clockFormat;
     private final Handler handler;
+    private static final long BACK_CONFIRM_MS = 3000L;
+    private int pendingBackMessage;
+    private long backDeadline;
     private final Runnable hideTip = this::fadeOutTip;
 
     private void fadeOutTip() {
         if (!ValueAnimator.areAnimatorsEnabled()) {
-            status.setVisibility(View.GONE);
+            cancelBackConfirmation();
             return;
         }
         status.animate().alpha(0f).setDuration(200)
-                .withEndAction(() -> {
-                    status.setVisibility(View.GONE);
-                    status.setAlpha(1f);
-                }).start();
+                .withEndAction(this::cancelBackConfirmation).start();
     }
 
     TvScreen(Activity activity, Handler handler, Actions actions, ChannelPreviews previews,
@@ -128,7 +144,9 @@ final class TvScreen {
         this.activity = activity;
         this.handler = handler;
         style = new TvStyle(activity);
-        clockFormat = new SimpleDateFormat("HH:mm", AppLanguage.activeLocale(activity));
+        this.actions = actions;
+        this.previews = previews;
+        this.reminders = reminders;
         root = new FrameLayout(activity);
         root.setBackgroundColor(Color.BLACK);
         root.setFocusableInTouchMode(true);
@@ -146,13 +164,6 @@ final class TvScreen {
         }
         video = tvView;
 
-        stream = new androidx.media3.ui.PlayerView(activity);
-        stream.setUseController(false);
-        stream.setFocusable(false);
-        stream.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
-        stream.setVisibility(View.GONE);
-        root.addView(stream, new FrameLayout.LayoutParams(-1, -1));
-
         tubePlayer = new FrameLayout(activity);
         tubePlayer.setBackgroundColor(Color.BLACK);
         tubePlayer.setVisibility(View.GONE);
@@ -164,6 +175,12 @@ final class TvScreen {
                 new int[]{0xff182032, TvStyle.BG_DARK}));
         transition.setVisibility(View.GONE);
         root.addView(transition, new FrameLayout.LayoutParams(-1, -1));
+
+        startup = OtvLoading.centered(activity, style, 80, activity.getString(R.string.empty_loading_channels));
+        startup.setBackgroundResource(R.drawable.startup_gradient);
+        // Keep the logo aligned with the system preview while the caption is below it.
+        startup.setPadding(style.dp(48), style.dp(30), style.dp(48), 0);
+        root.addView(startup, new FrameLayout.LayoutParams(-1, -1));
 
         clock = new PlaybackClock(activity, preferences, root, style);
         banner = new ProgramOverlay(activity, handler, style, reminders);
@@ -187,14 +204,71 @@ final class TvScreen {
         root.addView(digitOverlay, digitLp);
         digitOverlay.setVisibility(View.GONE);
 
+        tubeOverlay = new FrameLayout(activity);
+        root.addView(tubeOverlay, new FrameLayout.LayoutParams(-1, -1));
+        activity.setContentView(root);
+        // The system preview uses the same artwork. Only the in-app layer should remain behind video.
+        activity.getWindow().setBackgroundDrawableResource(android.R.color.black);
+        root.requestFocus();
+    }
+
+    androidx.media3.ui.PlayerView stream() {
+        if (stream != null) return stream;
+        stream = new androidx.media3.ui.PlayerView(activity);
+        stream.setUseController(false);
+        stream.setFocusable(false);
+        stream.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        stream.setVisibility(View.GONE);
+        root.addView(stream, root.indexOfChild(tubePlayer), new FrameLayout.LayoutParams(-1, -1));
+
+        return stream;
+    }
+
+    void beginStartup() {
+        startup.animate().cancel();
+        hidePlaybackLoading();
+        status("");
+        starting = true;
+        startup.setMessage(activity.getString(R.string.empty_loading_channels));
+        startup.setAlpha(1f);
+        startup.setVisibility(View.VISIBLE);
+    }
+
+    boolean starting() { return starting; }
+
+    void startupChannel(Channel channel) {
+        if (starting) startup.setMessage(channel.label());
+    }
+
+    void endStartup(boolean fade) {
+        if (!starting && fade) return;
+        starting = false;
+        startup.animate().cancel();
+        if (fade && ValueAnimator.areAnimatorsEnabled()) {
+            startup.animate().alpha(0f).setDuration(160)
+                    .withEndAction(() -> startup.setVisibility(View.GONE)).start();
+        } else {
+            startup.setVisibility(View.GONE);
+        }
+    }
+
+    private void ensureSidebar() {
+        if (sidebar != null) return;
         sidebar = new ChannelSidebar(activity, style, actions, previews);
-        root.addView(sidebar.view, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        root.addView(sidebar.view, root.indexOfChild(tubeOverlay), new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         sidebar.view.setVisibility(View.GONE);
+    }
 
+    private void ensureGuide() {
+        if (guide != null) return;
         guide = new GuideGrid(activity, style, actions, reminders);
-        root.addView(guide, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(guide, root.indexOfChild(tubeOverlay), new FrameLayout.LayoutParams(-1, -1));
         guide.setVisibility(View.GONE);
+    }
 
+    private void ensureOptions() {
+        if (optionsBackdrop != null) return;
+        clockFormat = new SimpleDateFormat("HH:mm", AppLanguage.activeLocale(activity));
         // 右侧 tvOS 悬浮控制中心（高不透深曜石卡片，严格裁剪防止列表滚动穿模）
         optionsBackdrop = new FrameLayout(activity);
         optionsBackdrop.setBackgroundColor(0x55000000);
@@ -271,20 +345,25 @@ final class TvScreen {
         footDivider.setBackgroundColor(0x1affffff);
         options.addView(footDivider, new LinearLayout.LayoutParams(-1, style.dp(1)));
 
-        TextView optFoot = style.text(11, 0x99d0d8ea, false);
+        optFoot = style.text(11, 0x99d0d8ea, false);
         optFoot.setGravity(Gravity.CENTER);
-        optFoot.setText(R.string.options_phone_footer);
+        style.trim(optFoot, 1);
         optFoot.setPadding(0, style.dp(10), 0, 0);
         options.addView(optFoot);
 
         optionsBackdrop.addView(options, inset(new FrameLayout.LayoutParams(panelWidth(0.35f, 380), -1, Gravity.END)));
-        root.addView(optionsBackdrop, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(optionsBackdrop, root.indexOfChild(tubeOverlay), new FrameLayout.LayoutParams(-1, -1));
         optionsBackdrop.setVisibility(View.GONE);
+    }
 
-        tubeOverlay = new FrameLayout(activity);
-        root.addView(tubeOverlay, new FrameLayout.LayoutParams(-1, -1));
-        activity.setContentView(root);
-        root.requestFocus();
+    // Rebind before restoring focus, including when returning from another panel.
+    private void refreshSidebar() {
+        if (channelsDirty) actions.renderChannels();
+    }
+
+    void invalidateChannels() {
+        channelsDirty = true;
+        if (history.peek() == Layer.CHANNELS) refreshSidebar();
     }
 
     boolean panelOpen() {
@@ -310,7 +389,7 @@ final class TvScreen {
         }
     }
 
-    void saveChannelFocus() { sidebarFocus = sidebar.view.findFocus(); }
+    void saveChannelFocus() { sidebarFocus = sidebar == null ? null : sidebar.view.findFocus(); }
 
     void showChannels() {
         if (push(Layer.CHANNELS)) {
@@ -347,13 +426,26 @@ final class TvScreen {
     }
 
     void showOptions(List<Option> items) {
+        showOptions(items, 0, activity.getString(R.string.options_phone_footer));
+    }
+
+    void showOptions(List<Option> items, int focusIndex, String footer) {
+        ensureOptions();
         showingMoreOptions = false;
         optionsHeading(false);
+        optFoot.setText(footer);
         boolean opened = push(Layer.OPTIONS);
         updateOptions(items);
         if (opened) {
-            optionSelection = 0;
-            focusOptions(true);
+            int index = focusIndex >= 0 && focusIndex < items.size() ? focusIndex : 0;
+            int tiles = items.size() - listOptionItems.size();
+            optionSelection = Math.max(0, index - tiles);
+            if (index < tiles) {
+                ViewGroup row = (ViewGroup) quickTilesGrid.getChildAt(index / 2);
+                row.getChildAt(index % 2).requestFocus();
+            } else {
+                focusOptions(false);
+            }
             if (ValueAnimator.areAnimatorsEnabled()) {
                 options.animate().cancel();
                 options.setTranslationX(style.dp(32));
@@ -477,15 +569,15 @@ final class TvScreen {
 
     void channels(List<Channel> channels, Set<String> favorites, long playingId,
                   boolean onlyFavorites, EmptyState emptyState, Function<Channel, Program> nowPlaying) {
+        channelsDirty = false;
         sidebar.update(channels, favorites, playingId, onlyFavorites, emptyState, nowPlaying);
     }
 
     boolean back() {
         if (history.isEmpty()) {
             if (!hasProgramOverlay()) return false;
-            handler.removeCallbacks(hideTip);
-        status.animate().cancel();
-        clearBanner();
+            cancelBackConfirmation();
+            clearBanner();
             return true;
         }
         hide(history.pop());
@@ -521,6 +613,31 @@ final class TvScreen {
         banner.close();
     }
 
+    void showPlaybackLoading(String message) {
+        if (pendingBackMessage == 0) status("");
+        if (starting) {
+            startup.setMessage(message);
+            return;
+        }
+        if (playbackLoading == null) {
+            playbackLoading = OtvLoading.player(activity, style);
+            root.addView(playbackLoading, root.indexOfChild(startup),
+                    new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        }
+        playbackLoading.setMessage(message);
+        playbackLoading.setVisibility(View.VISIBLE);
+    }
+
+    void playbackStatus(String message) {
+        hidePlaybackLoading();
+        // A background rebuffer may finish while the user is confirming Back.
+        if (pendingBackMessage == 0 || !message.isEmpty()) status(message);
+    }
+
+    void hidePlaybackLoading() {
+        if (playbackLoading != null) playbackLoading.setVisibility(View.GONE);
+    }
+
     void beginTransition() {
         transition.animate().cancel();
         transition.setAlpha(1f);
@@ -549,24 +666,35 @@ final class TvScreen {
     void status(String message) {
         handler.removeCallbacks(hideTip);
         status.animate().cancel();
+        pendingBackMessage = 0;
+        status.setTranslationZ(0f);
         status.setAlpha(1f);
         status.setText(message);
         status.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
-    /** 底部悬浮毛玻璃自动淡出提示胶囊（如“再按一次返回键退出”） */
-    void showTip(String message, long durationMs) {
-        handler.removeCallbacks(hideTip);
-        status.animate().cancel();
-        status.setText(message);
-        status.setVisibility(View.VISIBLE);
+    void cancelBackConfirmation() {
+        if (pendingBackMessage != 0) status("");
+    }
+
+    /** 只有连续确认同一操作才生效。 */
+    boolean confirmBack(int messageRes) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (pendingBackMessage == messageRes && now <= backDeadline) {
+            cancelBackConfirmation();
+            return true;
+        }
+        status(activity.getString(messageRes));
+        pendingBackMessage = messageRes;
+        backDeadline = now + BACK_CONFIRM_MS;
+        // 仅在退出确认期间抬高提示。
+        status.setTranslationZ(style.dp(1));
         if (ValueAnimator.areAnimatorsEnabled()) {
             status.setAlpha(0f);
             status.animate().alpha(1f).setDuration(160).start();
-        } else {
-            status.setAlpha(1f);
         }
-        handler.postDelayed(hideTip, durationMs);
+        handler.postDelayed(hideTip, BACK_CONFIRM_MS);
+        return false;
     }
 
     void setBroadcastVisible(boolean visible) {
@@ -589,12 +717,16 @@ final class TvScreen {
     /** 主题色、窗口透明度或圆角变更后，实时刷新全界面材质 */
     void applyTheme() {
         style.reloadTheme();
-        options.setBackground(style.glassSurface());
+        if (options != null) options.setBackground(style.glassSurface());
         status.setBackground(style.chipSurface());
+        if (playbackLoading != null) playbackLoading.setBackground(style.glassSurface());
         digitOverlay.setBackground(style.glassSurface());
         banner.applyTheme();
-        sidebar.applyTheme();
-        guide.applyTheme();
+        if (sidebar != null) {
+            sidebar.applyTheme();
+            if (history.peek() != Layer.CHANNELS) channelsDirty = true;
+        }
+        if (guide != null) guide.applyTheme();
         if (!allOptionItems.isEmpty()) {
             updateOptions(allOptionItems);
             // 强制重建 ListView 可见行以立即刷新圆角大小
@@ -603,20 +735,22 @@ final class TvScreen {
     }
 
     void finish() {
-        handler.removeCallbacks(hideTip);
-        status.animate().cancel();
+        cancelBackConfirmation();
         clearBanner();
         clearTransition();
-        sidebar.stopClock();
-        sidebar.view.animate().cancel();
-        options.animate().cancel();
+        hidePlaybackLoading();
+        endStartup(false);
+        if (sidebar != null) {
+            sidebar.stopClock();
+            sidebar.view.animate().cancel();
+        }
+        if (options != null) options.animate().cancel();
     }
 
     private boolean push(Layer layer) {
         Layer previous = history.peek();
         if (layer == previous) return false;
-        handler.removeCallbacks(hideTip);
-        status.animate().cancel();
+        cancelBackConfirmation();
         clearBanner();
         if (previous == Layer.CHANNELS) {
             sidebarFocus = sidebar.view.findFocus();
@@ -629,7 +763,10 @@ final class TvScreen {
             restoreTop();
             return false;
         }
+        if (layer == Layer.CHANNELS) ensureSidebar();
+        if (layer == Layer.GUIDE) ensureGuide();
         history.push(layer);
+        if (layer == Layer.CHANNELS) refreshSidebar();
         viewFor(layer).setVisibility(View.VISIBLE);
         return true;
     }
@@ -640,6 +777,7 @@ final class TvScreen {
             root.requestFocus();
             return;
         }
+        if (top == Layer.CHANNELS) refreshSidebar();
         viewFor(top).setVisibility(View.VISIBLE);
         switch (top) {
             case CHANNELS -> {

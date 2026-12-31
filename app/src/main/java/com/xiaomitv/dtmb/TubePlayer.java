@@ -1,24 +1,31 @@
 package com.xiaomitv.dtmb;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.SystemClock;
+import android.text.Layout;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.ProgressBar;
 
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.text.Cue;
+import androidx.media3.common.text.CueGroup;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.ui.CaptionStyleCompat;
 import androidx.media3.ui.PlayerView;
+import androidx.media3.ui.SubtitleView;
 
 import com.xiaomitv.dtmb.TubeLibrary.Video;
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException;
@@ -36,6 +43,7 @@ import okhttp3.OkHttpClient;
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class TubePlayer {
     interface Listener {
+        void firstFrame();
         void state(Video video, boolean playing, int seconds, int duration);
         void failed(Video video,int message,int code);
         void ended(Video video);
@@ -52,7 +60,8 @@ final class TubePlayer {
     private final Runnable tick=this::report;
     private final Runnable timeout=()->retry(PlaybackException.ERROR_CODE_TIMEOUT);
     private PlayerView view;
-    private ProgressBar spinner;
+    private SubtitleView subtitleOverlay;
+    private OtvLoading loadingBox;
     private ExoPlayer player;
     private Video current;
     private OkHttpDataSource.Factory dataSource;
@@ -66,7 +75,7 @@ final class TubePlayer {
     private volatile OkHttpClient client;
     private boolean firstFrame, autoplay, refreshed;
     private float speed=1;
-    private int bottom;
+    private static final float SUBTITLE_BOTTOM = 0.075f;
 
     TubePlayer(Activity activity, Handler main, FrameLayout host, Listener listener, IptvNetwork network){
         this.activity=activity;
@@ -87,11 +96,42 @@ final class TubePlayer {
         view.setUseController(false);
         view.setFocusable(false);
         view.setDescendantFocusability(PlayerView.FOCUS_BLOCK_DESCENDANTS);
+        // 隐藏 PlayerView 默认 SubtitleView（会照搬 YouTube VTT 的左下角定位坐标）
+        if(view.getSubtitleView()!=null)view.getSubtitleView().setVisibility(View.GONE);
         host.addView(view,new FrameLayout.LayoutParams(-1,-1));
-        spinner=new ProgressBar(activity);
-        host.addView(spinner,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+
+        // 独立影院字幕层：通过 onCues 清洗坐标后强制底部居中并保留安全边距
+        subtitleOverlay=new SubtitleView(activity);
+        subtitleOverlay.setFocusable(false);
+        subtitleOverlay.setApplyEmbeddedStyles(false);
+        subtitleOverlay.setApplyEmbeddedFontSizes(false);
+        subtitleOverlay.setStyle(new CaptionStyleCompat(
+                Color.WHITE,
+                0xa8080a10,
+                Color.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                Color.BLACK,
+                Typeface.create("sans-serif-medium",Typeface.NORMAL)));
+        subtitleOverlay.setFractionalTextSize(0.044f);
+        subtitleOverlay.setBottomPaddingFraction(SUBTITLE_BOTTOM);
+        host.addView(subtitleOverlay,new FrameLayout.LayoutParams(-1,-1));
+        TvStyle style=new TvStyle(activity);
+        // 居中加载浮层：展示视频标题与当前解析/线路/缓冲状态，避免黑屏盲等
+        loadingBox=OtvLoading.player(activity,style);
+        host.addView(loadingBox,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
         host.setVisibility(View.VISIBLE);
         resolve();
+    }
+
+    private void showLoading(String status,boolean showTitle){
+        if(loadingBox==null)return;
+        loadingBox.setTitle(showTitle && current!=null ? current.title() : "");
+        loadingBox.setMessage(status);
+        loadingBox.setVisibility(View.VISIBLE);
+    }
+
+    private void hideLoading(){
+        if(loadingBox!=null)loadingBox.setVisibility(View.GONE);
     }
 
     private void resolve(){
@@ -107,14 +147,17 @@ final class TubePlayer {
         int token=generation;
         Video video=current;
         if(routeIndex>=routes.size()){
-            spinner.setVisibility(View.GONE);
+            hideLoading();
             main.post(()->{if(token==generation)listener.failed(video,message,lastError);});
             return;
         }
         route=routes.get(routeIndex++);
         String selected=route;
         started=SystemClock.elapsedRealtime();
-        spinner.setVisibility(View.VISIBLE);
+        String statusText=routes.size()>1 && !IptvNetwork.DIRECT.equals(selected)
+                ? activity.getString(R.string.yt_trying_route,IptvNetwork.label(selected),routeIndex,routes.size())
+                : activity.getString(R.string.yt_resolving);
+        showLoading(statusText,true);
         main.postDelayed(timeout,35000);
         pending=worker.submit(()->{
             OkHttpClient session=null;
@@ -160,7 +203,7 @@ final class TubePlayer {
     private void prepare(){
         releasePlayer();
         firstFrame=false;
-        spinner.setVisibility(View.VISIBLE);
+        showLoading(activity.getString(R.string.yt_buffering),true);
         main.removeCallbacks(timeout);
         main.postDelayed(timeout,25000);
         ExoPlayer exo=new ExoPlayer.Builder(activity,
@@ -182,7 +225,8 @@ final class TubePlayer {
             @Override public void onRenderedFirstFrame(){
                 if(exo!=player || firstFrame)return;
                 firstFrame=true;
-                spinner.setVisibility(View.GONE);
+                listener.firstFrame();
+                hideLoading();
                 if(!IptvNetwork.DIRECT.equals(route))
                     network.history.success(TubeLibrary.FEED,route,(int)(SystemClock.elapsedRealtime()-started));
             }
@@ -190,15 +234,20 @@ final class TubePlayer {
                 if(exo!=player)return;
                 main.removeCallbacks(timeout);
                 if(state==Player.STATE_BUFFERING){
-                    spinner.setVisibility(View.VISIBLE);
+                    showLoading(activity.getString(R.string.yt_buffering),!firstFrame);
                     main.postDelayed(timeout,25000);
                 }else if(state==Player.STATE_READY){
-                    spinner.setVisibility(View.GONE);
+                    hideLoading();
                     report();
                 }else if(state==Player.STATE_ENDED){
+                    hideLoading();
                     main.removeCallbacks(tick);
                     main.post(()->{if(exo==player)listener.ended(current);});
                 }
+            }
+            @Override public void onCues(CueGroup cueGroup){
+                if(exo!=player || subtitleOverlay==null)return;
+                subtitleOverlay.setCues(cleanCues(cueGroup.cues));
             }
             @Override public void onIsPlayingChanged(boolean playing){
                 if(exo==player && exo.getPlaybackState()!=Player.STATE_ENDED)report();
@@ -251,18 +300,49 @@ final class TubePlayer {
         resolve();
     }
 
-    void inset(int pixels){
-        bottom=pixels;
-        if(view==null)return;
-        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER_HORIZONTAL|Gravity.TOP);
-        lp.bottomMargin=bottom;
-        view.setLayoutParams(lp);
+    /** 剥离 YouTube VTT 字幕自带的左下角偏移与左对齐属性，合并去重后重建为正下方居中 Cue。 */
+    private static List<Cue> cleanCues(List<Cue> raw){
+        if(raw==null || raw.isEmpty())return Collections.emptyList();
+        java.util.LinkedHashSet<String> lines=new java.util.LinkedHashSet<>();
+        for(Cue cue:raw){
+            if(cue==null || cue.text==null)continue;
+            for(String part:cue.text.toString().split("\\r?\\n")){
+                String trimmed=part.trim();
+                if(!trimmed.isEmpty())lines.add(trimmed);
+            }
+        }
+        if(lines.isEmpty())return Collections.emptyList();
+        String joined=String.join("\n",lines);
+        return Collections.singletonList(new Cue.Builder()
+                .setText(joined)
+                .setTextAlignment(Layout.Alignment.ALIGN_CENTER)
+                .build());
+    }
+
+    // 仅移动字幕基线，保持视频表面和字幕字号不变。
+    void subtitleClearance(int panelHeight){
+        if(subtitleOverlay==null)return;
+        int height=host.getHeight();
+        if(height<=0)height=activity.getResources().getDisplayMetrics().heightPixels;
+        float fraction=panelHeight>0 && height>0
+                ?Math.min(0.75f,panelHeight/(float)height+0.025f)
+                :SUBTITLE_BOTTOM;
+        subtitleOverlay.setBottomPaddingFraction(fraction);
     }
 
     boolean usingBridge(){return current!=null && route!=null && !IptvNetwork.DIRECT.equals(route);}
     String route(){return route;}
     boolean playing(){return player!=null && player.isPlaying();}
+    boolean paused(){return !autoplay;}
     boolean available(){return player!=null;}
+    float speed(){return speed;}
+    /** 返回当前生效的视频分辨率标签（如 1080p），未就绪时返回空串。 */
+    String qualityLabel(){
+        if(player==null)return "";
+        androidx.media3.common.Format f=player.getVideoFormat();
+        if(f==null || f.height<=0)return "";
+        return f.height+"p"+(f.frameRate>35?" "+Math.round(f.frameRate)+"fps":"");
+    }
     void toggle(){if(autoplay)pause();else play();}
     void play(){autoplay=true;if(player!=null){if(player.getPlaybackState()==Player.STATE_ENDED)player.seekTo(0);player.play();}}
     void pause(){autoplay=false;if(player!=null)player.pause();}
@@ -278,8 +358,24 @@ final class TubePlayer {
             report();
         }
     }
-    void tracks(int type,int title){
-        if(player!=null)TubeTracks.show(activity,player,type,title,()->player);
+    String trackSummary(int type){
+        if(player==null)return "";
+        for(var group:player.getCurrentTracks().getGroups()){
+            if(group.getType()!=type)continue;
+            for(int i=0;i<group.length;i++){
+                if(!group.isTrackSelected(i))continue;
+                var format=group.getTrackFormat(i);
+                if(format.label!=null && !format.label.isEmpty())return format.label;
+                if(format.language!=null)return format.language;
+                return activity.getString(R.string.ip_auto);
+            }
+        }
+        return activity.getString(type==C.TRACK_TYPE_TEXT?R.string.subtitle_off:R.string.ip_auto);
+    }
+
+    Dialog tracks(int type,int title,Runnable onBack){
+        if(player==null)return null;
+        return TubeTracks.show(activity,player,type,title,()->player,onBack);
     }
 
     private void releasePlayer(){
@@ -287,11 +383,15 @@ final class TubePlayer {
         main.removeCallbacks(timeout);
         ExoPlayer old=player;
         player=null;
+        if(subtitleOverlay!=null)subtitleOverlay.setCues(Collections.emptyList());
         if(old!=null){view.setPlayer(null);old.release();}
     }
     private static void cancel(OkHttpClient session){
         session.dispatcher().cancelAll();
-        session.connectionPool().evictAll();
+        // 关闭 HTTPS 连接会发送 TLS close_notify，必须在后台线程执行避免 NetworkOnMainThreadException
+        session.dispatcher().executorService().execute(() -> {
+            try { session.connectionPool().evictAll(); } catch (Throwable ignored) {}
+        });
     }
     private void releaseAttempt(){
         generation++;
@@ -310,7 +410,8 @@ final class TubePlayer {
         host.removeAllViews();
         host.setVisibility(View.GONE);
         view=null;
-        spinner=null;
+        subtitleOverlay=null;
+        loadingBox=null;
         current=null;
     }
     void destroy(){stop();worker.shutdownNow();}

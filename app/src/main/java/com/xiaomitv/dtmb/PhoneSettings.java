@@ -202,15 +202,7 @@ final class PhoneSettings {
                     return;
                 }
                 var f = feed(cmd);
-                require(f.proxy());
-                var editor = prefs.edit().putLong("proxy_profile",f.id())
-                        .putBoolean("proxy_enabled",cmd.getBoolean("enabled"));
-                // A selected node must not silently fall back to a direct connection on profile change.
-                if (catalog.network.activeProfile() != f && prefs.getString("route_default","").startsWith("node:"))
-                    editor.putString("route_default",IptvNetwork.PROXY);
-                if (catalog.network.activeProfile() != f && catalog.network.tubePolicy().startsWith("node:"))
-                    editor.putString(IptvNetwork.TUBE_ROUTE,IptvNetwork.PROXY);
-                editor.apply();
+                catalog.network.selectProxy(f, cmd.getBoolean("enabled"));
                 networkChanged.run();
                 finish.accept(true);
             }

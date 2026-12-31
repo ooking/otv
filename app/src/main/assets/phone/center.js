@@ -46,7 +46,7 @@ function home(data,passive=false) {
     const request = ++homeRequest;
     clearTimeout(homeTimer);
     if (!data) {
-        if (!content.firstChild) content.append(foot('正在读取当前节目…'));
+        if (!content.firstChild) content.append(otvLoading('正在读取当前节目…',true));
         const active=()=>!ended && tab==='home' && request===homeRequest;
         api('live',{passive}).then(async value=>{
             if (!active()) return;
@@ -204,6 +204,7 @@ function programGuide() {
     async function load() {
         if (tab!=='guide' || seq!==guideRequest || ended) return;
         const token=++revision;
+        if (!table.firstChild) table.append(otvLoading('正在读取节目表…',true));
         try {
             const value=await api('schedule',{id:guideChannel,day:guideDay,q:guideQuery});
             if (tab!=='guide' || seq!==guideRequest || token!==revision || ended) return;

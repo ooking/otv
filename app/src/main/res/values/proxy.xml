@@ -1,0 +1,25 @@
+<resources>
+    <string name="proxy_on">Clash on</string>
+    <string name="proxy_off">Proxy off · Direct</string>
+    <string name="proxy_subscription">CLASH  /  Subscription</string>
+    <string name="proxy_choose">Choose subscription</string>
+    <string name="proxy_empty">Choose a subscription on the left, or scan with your phone to add one.</string>
+    <string name="proxy_pick_hint">OK  Select route     →  Test one node</string>
+    <string name="proxy_test_hint">OK  Test one node</string>
+    <string name="proxy_meta">%1$d nodes · %2$s</string>
+    <string name="proxy_sort">Sort by latency</string>
+    <string name="proxy_original">Subscription order</string>
+    <string name="proxy_note">HTTPS 204 · www.gstatic.com · Tests do not change playback routes.</string>
+    <string name="proxy_enable">Enable · %1$d nodes</string>
+    <string name="proxy_disable">Turn off proxy</string>
+    <string name="proxy_direct">YouTube and IPTV will connect directly.</string>
+    <string name="proxy_scope">Applies to YouTube and IPTV. Switching subscriptions resets pinned YouTube and default nodes to automatic proxy selection.</string>
+    <string name="proxy_changed">Subscription changed</string>
+    <string name="proxy_updated">Updated · %1$d nodes</string>
+    <string name="proxy_failed">Connection failed</string>
+    <string name="proxy_stop">Stop testing</string>
+    <string name="proxy_stopped">Stopped · Completed results kept</string>
+    <string name="proxy_testing">Testing…</string>
+    <string name="proxy_progress">Testing %1$d/%2$d · %3$d passed · %4$s</string>
+    <string name="proxy_done">%1$d of %2$d nodes passed · HTTPS 204 · www.gstatic.com</string>
+</resources>

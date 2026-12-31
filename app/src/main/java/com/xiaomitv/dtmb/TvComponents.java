@@ -101,6 +101,8 @@ final class TvComponents {
         private Consumer<String> onSelect;
         private Runnable onDown;
         private Runnable onUp;
+        private Runnable onLeftAtStart;
+        private Consumer<String> onItemFocus;
         private boolean selectOnFocus;
 
         PillBar(Context context, TvStyle style) {
@@ -134,6 +136,21 @@ final class TvComponents {
         void setOnMoveOut(Runnable onUp, Runnable onDown) {
             this.onUp = onUp;
             this.onDown = onDown;
+        }
+
+        void setOnItemFocus(Consumer<String> listener) {
+            onItemFocus = listener;
+        }
+
+        Button button(String key) {
+            for (int i = 0; i < items.size(); i++) {
+                if (items.get(i).key().equals(key)) return buttons.get(i);
+            }
+            return null;
+        }
+
+        void setOnMoveLeftStart(Runnable onLeftAtStart) {
+            this.onLeftAtStart = onLeftAtStart;
         }
 
         void setItems(List<Item> newItems, String activeKey) {
@@ -174,13 +191,19 @@ final class TvComponents {
                     applyPillStyle(btn, item.key().equals(this.activeKey), hasFocus);
                     if (hasFocus) {
                         scrollButtonIntoView(btn);
+                        if (onItemFocus != null) onItemFocus.accept(item.key());
                         if (selectOnFocus && !item.key().equals(this.activeKey) && !item.key().startsWith("more:")) {
                             activate(item.key());
                         }
                     }
                 });
+                final int idx = i;
                 btn.setOnKeyListener((v, keyCode, event) -> {
                     if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && idx == 0 && onLeftAtStart != null) {
+                        onLeftAtStart.run();
+                        return true;
+                    }
                     if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && onDown != null) {
                         onDown.run();
                         return true;
@@ -285,13 +308,31 @@ final class TvComponents {
      * 统一替代原生 AlertDialog 单选弹窗（用于分组、线路、播放源、音轨、语言、日期等）。
      */
     static final class ChoiceSheet {
-        record Option(String label, String subtitle, boolean checked, Runnable action) {
+        record Option(String label, String subtitle, boolean checked, Runnable action, boolean loading) {
+            Option(String label, String subtitle, boolean checked, Runnable action) {
+                this(label, subtitle, checked, action, false);
+            }
+
             Option(String label, boolean checked, Runnable action) {
                 this(label, "", checked, action);
             }
         }
 
+        static int indexOf(Context context, List<Option> options, int labelRes) {
+            if (labelRes == 0) return -1;
+            String label = context.getString(labelRes);
+            for (int i = 0; i < options.size(); i++) {
+                if (label.equals(options.get(i).label())) return i;
+            }
+            return -1;
+        }
+
         static Dialog show(Activity activity, TvStyle style, String title, String subtitle, List<Option> options) {
+            return show(activity, style, title, subtitle, options, -1);
+        }
+
+        static Dialog show(Activity activity, TvStyle style, String title, String subtitle, List<Option> options,
+                           int focusIndex) {
             Dialog dialog = new Dialog(activity);
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
@@ -339,6 +380,11 @@ final class TvComponents {
                 row.setPadding(style.dp(14), style.dp(9), style.dp(14), style.dp(9));
                 style.listRowSurface(row);
 
+                if (opt.loading()) {
+                    LinearLayout.LayoutParams logo = new LinearLayout.LayoutParams(style.dp(26), style.dp(26));
+                    logo.setMarginEnd(style.dp(10));
+                    row.addView(new OtvLoading.Logo(activity), logo);
+                }
                 LinearLayout labels = new LinearLayout(activity);
                 labels.setOrientation(LinearLayout.VERTICAL);
                 labels.setDuplicateParentStateEnabled(true);
@@ -365,8 +411,9 @@ final class TvComponents {
                     check.setTextColor(style.focusText(style.accentColor()));
                     check.setDuplicateParentStateEnabled(true);
                     row.addView(check);
-                    initialFocus = row;
+                    if (focusIndex < 0) initialFocus = row;
                 }
+                if (i == focusIndex) initialFocus = row;
 
                 row.setOnClickListener(v -> {
                     dialog.dismiss();
