@@ -82,6 +82,13 @@ final class TubeStreams {
                 && valid(stream.getContent());
     }
 
+    TubeCaptionCache captionCache(java.io.File directory){
+        TubeCaptionCache cache=new TubeCaptionCache(directory);
+        for(MediaItem.SubtitleConfiguration cc:captions)
+            cache.register(details.id(),cc.language,cc.uri.toString());
+        return cache;
+    }
+
     private void addCaptions(List<SubtitlesStream> subtitles){
         boolean hasZhHans=false, hasZhHant=false, hasEn=false;
         String baseUrl=null;

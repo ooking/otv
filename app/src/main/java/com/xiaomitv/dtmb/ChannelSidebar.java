@@ -218,13 +218,13 @@ final class ChannelSidebar {
         logo.setImageResource(R.drawable.ic_youtube);
         logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(style.dp(28), style.dp(20));
-        params.leftMargin = params.rightMargin = style.dp(8);
+        params.leftMargin = style.dp(8);
         link.addView(logo, params);
 
-        TextView label = style.text(13, TvStyle.TEXT, true);
-        label.setText(R.string.yt_quick_view);
+        ImageView label = new ImageView(context);
+        label.setImageResource(R.drawable.youtube_wordmark);
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        link.addView(label);
+        link.addView(label, new LinearLayout.LayoutParams(style.dp(64), style.dp(20)));
         return link;
     }
 

@@ -17,6 +17,7 @@ import org.schabi.newpipe.extractor.services.youtube.extractors.kiosk.YoutubeTre
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeLiveLinkHandlerFactory;
 import org.schabi.newpipe.extractor.stream.StreamInfoItem;
 import org.schabi.newpipe.extractor.stream.StreamType;
+import java.io.File;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.ArrayList;
@@ -35,7 +36,9 @@ import okhttp3.Response;
 final class TubeCatalog {
     private final IptvNetwork network;
     private final Handler main;
-    private final ThreadPoolExecutor pages=pool(2,8), images=pool(3,32);
+    private final ThreadPoolExecutor pages=pool(2,8), images=pool(3,256);
+    private final ThreadPoolExecutor localImages=pool(1,256), watchedImages=pool(1,8);
+    private final TubeCoverCache<Bitmap> covers;
     // Reuse the HTTP/2 pool for adjacent rows. Keep the lifetime below the bridge idle timeout.
     private static final class Session {
         final okhttp3.Dispatcher dispatcher=new okhttp3.Dispatcher();
@@ -98,7 +101,8 @@ final class TubeCatalog {
         return pool;
     }
 
-    TubeCatalog(IptvNetwork network, Handler main) {
+    TubeCatalog(IptvNetwork network, Handler main, File cacheDir) {
+        covers=new TubeCoverCache<>(cacheDir,TubeLibrary.HISTORY_LIMIT,TubeCatalog::decodeCover,this::downloadCover);
         this.network=network;
         this.main=main;
         // A paired phone waits for a reply, so never silently evict a queued search.
@@ -179,11 +183,32 @@ final class TubeCatalog {
 
     byte[] coverBytes(String id)throws IOException{
         if(!TubeLibrary.valid(id))throw new IOException();
+        return covers.load(id).bytes();
+    }
+
+    void rememberCover(Video video){
+        watchedImages.execute(()->{
+            try { covers.remember(video.id()); }
+            catch(IOException ignored){ /* Optional artwork. */ }
+        });
+    }
+
+    private static Bitmap decodeCover(byte[] bytes){
+        BitmapFactory.Options options=new BitmapFactory.Options();
+        options.inJustDecodeBounds=true;
+        BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);
+        if(options.outWidth<=0 || options.outHeight<=0 || options.outWidth>640 || options.outHeight>480)return null;
+        options.inJustDecodeBounds=false;
+        options.inPreferredConfig=Bitmap.Config.RGB_565;
+        return BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);
+    }
+
+    private byte[] downloadCover(String id)throws IOException{
         return fetch(client->{
             Request req=new Request.Builder().url("https://i.ytimg.com/vi/"+id+"/mqdefault.jpg").build();
             try(Response response=client.newCall(req).execute()){
                 if(!response.isSuccessful() || response.body()==null)throw new IOException();
-                return IptvNetwork.bytes(response.body().byteStream(),256*1024);
+                return IptvNetwork.bytes(response.body().byteStream(),TubeCoverCache.MAX_IMAGE);
             }
         });
     }
@@ -194,36 +219,55 @@ final class TubeCatalog {
         clearCovers();
     }
 
-    void cover(ImageView view,Video video) {
+    void cover(ImageView view,Video video,boolean inHistory) {
         String id=video.id();
         Bitmap existing=cache.get(id);
-        if(existing!=null){view.setImageBitmap(existing);return;}
-        images.execute(()->{
-            try{
-                Bitmap bitmap=cache.get(id);
-                if(bitmap==null){
-                    byte[] bytes=coverBytes(id);
-                    BitmapFactory.Options options=new BitmapFactory.Options();
-                    options.inJustDecodeBounds=true;
-                    BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);
-                    if(options.outWidth>640 || options.outHeight>480)return;
-                    options.inJustDecodeBounds=false;
-                    options.inPreferredConfig=Bitmap.Config.RGB_565;
-                    bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);
-                    if(bitmap==null || closed)return;
-                    cache.put(id,bitmap);
+        if(existing!=null){
+            view.setImageBitmap(existing);
+            if(inHistory)localImages.execute(()->covers.promoteLocal(id));
+            return;
+        }
+        int generation=coverGeneration;
+        localImages.execute(()->{
+            Bitmap bitmap=cache.get(id);
+            if(bitmap==null){
+                TubeCoverCache.Cover<Bitmap> local=inHistory?covers.promoteLocal(id):covers.local(id);
+                if(local!=null)bitmap=local.image();
+            }
+            if(closed || generation!=coverGeneration)return;
+            if(bitmap!=null)showCover(view,id,bitmap,generation);
+            else images.execute(()->{
+                if(closed || generation!=coverGeneration)return;
+                try {
+                    TubeCoverCache.Cover<Bitmap> cover=inHistory?covers.remember(id):covers.load(id);
+                    showCover(view,id,cover.image(),generation);
                 }
-                Bitmap image=bitmap;
-                main.post(()->{if(!closed && view.isAttachedToWindow())view.setImageBitmap(image);});
-            }catch(Exception ignored) { }
+                catch(IOException ignored){ /* Optional artwork. */ }
+            });
         });
     }
 
-    void clearCovers(){images.getQueue().clear();}
+    private volatile int coverGeneration;
+
+    private void showCover(ImageView view,String id,Bitmap bitmap,int generation){
+        if(closed || generation!=coverGeneration)return;
+        cache.put(id,bitmap);
+        main.post(()->{
+            if(!closed && generation==coverGeneration && view.isAttachedToWindow())view.setImageBitmap(bitmap);
+        });
+    }
+
+    void clearCovers(){
+        coverGeneration++;
+        localImages.getQueue().clear();
+        images.getQueue().clear();
+    }
     synchronized void close(){
         closed=true;
         if(session!=null)session.cancel();
         pages.shutdownNow();
+        localImages.shutdownNow();
+        watchedImages.shutdownNow();
         images.shutdownNow();
         cache.evictAll();
     }

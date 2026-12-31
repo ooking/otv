@@ -3,11 +3,8 @@ package com.xiaomitv.dtmb;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.SharedPreferences;
-import android.graphics.Color;
-import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.SystemClock;
-import android.text.Layout;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -16,16 +13,13 @@ import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
-import androidx.media3.common.text.Cue;
 import androidx.media3.common.text.CueGroup;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
-import androidx.media3.ui.CaptionStyleCompat;
 import androidx.media3.ui.PlayerView;
-import androidx.media3.ui.SubtitleView;
 
 import com.xiaomitv.dtmb.TubeLibrary.Video;
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException;
@@ -60,7 +54,7 @@ final class TubePlayer {
     private final Runnable tick=this::report;
     private final Runnable timeout=()->retry(PlaybackException.ERROR_CODE_TIMEOUT);
     private PlayerView view;
-    private SubtitleView subtitleOverlay;
+    private TubeSubtitles subtitleOverlay;
     private OtvLoading loadingBox;
     private ExoPlayer player;
     private Video current;
@@ -75,7 +69,6 @@ final class TubePlayer {
     private volatile OkHttpClient client;
     private boolean firstFrame, autoplay, refreshed;
     private float speed=1;
-    private static final float SUBTITLE_BOTTOM = 0.075f;
 
     TubePlayer(Activity activity, Handler main, FrameLayout host, Listener listener, IptvNetwork network){
         this.activity=activity;
@@ -100,20 +93,7 @@ final class TubePlayer {
         if(view.getSubtitleView()!=null)view.getSubtitleView().setVisibility(View.GONE);
         host.addView(view,new FrameLayout.LayoutParams(-1,-1));
 
-        // 独立影院字幕层：通过 onCues 清洗坐标后强制底部居中并保留安全边距
-        subtitleOverlay=new SubtitleView(activity);
-        subtitleOverlay.setFocusable(false);
-        subtitleOverlay.setApplyEmbeddedStyles(false);
-        subtitleOverlay.setApplyEmbeddedFontSizes(false);
-        subtitleOverlay.setStyle(new CaptionStyleCompat(
-                Color.WHITE,
-                0xa8080a10,
-                Color.TRANSPARENT,
-                CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
-                Color.BLACK,
-                Typeface.create("sans-serif-medium",Typeface.NORMAL)));
-        subtitleOverlay.setFractionalTextSize(0.044f);
-        subtitleOverlay.setBottomPaddingFraction(SUBTITLE_BOTTOM);
+        subtitleOverlay=new TubeSubtitles(activity);
         host.addView(subtitleOverlay,new FrameLayout.LayoutParams(-1,-1));
         TvStyle style=new TvStyle(activity);
         // 居中加载浮层：展示视频标题与当前解析/线路/缓冲状态，避免黑屏盲等
@@ -173,7 +153,9 @@ final class TubePlayer {
                     if(token!=generation)return;
                     try {
                         // Do not time-limit a long media download. Connection and read timeouts remain in force.
-                        OkHttpClient media=transport.newBuilder().callTimeout(0,TimeUnit.SECONDS).build();
+                        OkHttpClient media=transport.newBuilder().callTimeout(0,TimeUnit.SECONDS)
+                                .addInterceptor(streams.captionCache(activity.getCacheDir()))
+                                .build();
                         dataSource=new OkHttpDataSource.Factory(media).setUserAgent(TubeNetwork.AGENT);
                         sources=streams.sources(dataSource);
                         current=streams.details;
@@ -247,7 +229,7 @@ final class TubePlayer {
             }
             @Override public void onCues(CueGroup cueGroup){
                 if(exo!=player || subtitleOverlay==null)return;
-                subtitleOverlay.setCues(cleanCues(cueGroup.cues));
+                subtitleOverlay.setCues(cueGroup.cues);
             }
             @Override public void onIsPlayingChanged(boolean playing){
                 if(exo==player && exo.getPlaybackState()!=Player.STATE_ENDED)report();
@@ -300,34 +282,8 @@ final class TubePlayer {
         resolve();
     }
 
-    /** 剥离 YouTube VTT 字幕自带的左下角偏移与左对齐属性，合并去重后重建为正下方居中 Cue。 */
-    private static List<Cue> cleanCues(List<Cue> raw){
-        if(raw==null || raw.isEmpty())return Collections.emptyList();
-        java.util.LinkedHashSet<String> lines=new java.util.LinkedHashSet<>();
-        for(Cue cue:raw){
-            if(cue==null || cue.text==null)continue;
-            for(String part:cue.text.toString().split("\\r?\\n")){
-                String trimmed=part.trim();
-                if(!trimmed.isEmpty())lines.add(trimmed);
-            }
-        }
-        if(lines.isEmpty())return Collections.emptyList();
-        String joined=String.join("\n",lines);
-        return Collections.singletonList(new Cue.Builder()
-                .setText(joined)
-                .setTextAlignment(Layout.Alignment.ALIGN_CENTER)
-                .build());
-    }
-
-    // 仅移动字幕基线，保持视频表面和字幕字号不变。
     void subtitleClearance(int panelHeight){
-        if(subtitleOverlay==null)return;
-        int height=host.getHeight();
-        if(height<=0)height=activity.getResources().getDisplayMetrics().heightPixels;
-        float fraction=panelHeight>0 && height>0
-                ?Math.min(0.75f,panelHeight/(float)height+0.025f)
-                :SUBTITLE_BOTTOM;
-        subtitleOverlay.setBottomPaddingFraction(fraction);
+        if(subtitleOverlay!=null)subtitleOverlay.setPanelHeight(panelHeight);
     }
 
     boolean usingBridge(){return current!=null && route!=null && !IptvNetwork.DIRECT.equals(route);}

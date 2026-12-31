@@ -16,6 +16,7 @@ import okhttp3.HttpUrl;
 
 /** TV-local lists. Only a validated ID can cross from search or phone into the player. */
 final class TubeLibrary {
+    static final int HISTORY_LIMIT = 100;
     enum Shelf { HISTORY, SAVED, LATER, QUEUE, FOLLOWING, LIVE }
     private static final Pattern ID = Pattern.compile("[a-zA-Z0-9_-]{11}");
     static final Pattern AUTHOR = Pattern.compile("UC[a-zA-Z0-9_-]{22}");
@@ -101,7 +102,7 @@ final class TubeLibrary {
         List<Video> entries=new ArrayList<>(list(shelf));
         if(shelf==Shelf.QUEUE && add && has(shelf,video)) return;
         entries.removeIf(item->same(shelf,item,video));
-        int limit=shelf==Shelf.HISTORY?100:50;
+        int limit=shelf==Shelf.HISTORY?HISTORY_LIMIT:50;
         if(add && entries.size()>=limit && shelf!=Shelf.HISTORY) throw new IllegalStateException();
         if(add) entries.add(shelf==Shelf.QUEUE?entries.size():0,video);
         SharedPreferences.Editor edit=prefs.edit();

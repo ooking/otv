@@ -1,6 +1,5 @@
 <resources>
     <string name="yt_link">按向下鍵開啟 YouTube 快速預覽</string>
-    <string name="yt_quick_view">快速預覽</string>
     <string name="yt_home">首頁</string>
     <string name="yt_search">搜尋</string>
     <string name="yt_subs">訂閱更新</string>

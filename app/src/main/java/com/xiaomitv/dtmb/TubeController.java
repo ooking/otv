@@ -46,7 +46,7 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         this.screen=screen;
         this.handler=handler;
         library=new TubeLibrary(activity);
-        catalog=new TubeCatalog(network,handler);
+        catalog=new TubeCatalog(network,handler,activity.getCacheDir());
     }
 
     private TubeAccountPanel accounts(){
@@ -260,6 +260,7 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         if(first){
             recorded=true;
             library.set(Shelf.HISTORY,v,true);
+            catalog.rememberCover(v);
             if(station!=-1)activity.onTuneReady(station,"");
         }
         if(recorded && (Math.abs(position-seconds)>=5 || !playing || seconds/10!=position/10))

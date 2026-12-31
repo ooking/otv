@@ -878,7 +878,7 @@ final class TubeBrowser {
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
         image.setBackground(style.surface(TvStyle.TILE, coverRad, Color.TRANSPARENT));
         cover.addView(image, new FrameLayout.LayoutParams(-1, -1));
-        catalog.cover(image, v);
+        catalog.cover(image, v, library.has(Shelf.HISTORY, v));
 
         int seconds = library.position(v);
         String badge = v.live() ? label(Tab.LIVE) : v.duration();

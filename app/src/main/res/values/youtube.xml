@@ -1,6 +1,5 @@
 <resources>
     <string name="yt_link">Press down for YouTube Quick view</string>
-    <string name="yt_quick_view">Quick view</string>
     <string name="yt_home">Home</string>
     <string name="yt_search">Search</string>
     <string name="yt_subs">Subscriptions</string>
