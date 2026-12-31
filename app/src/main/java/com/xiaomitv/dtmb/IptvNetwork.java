@@ -33,6 +33,7 @@ final class IptvNetwork {
     static final int MAX_PROFILE = 384 * 1024;
     private final Context context;
     final RouteHistory history;
+    final NodeLatencyStore latency;
     private final SharedPreferences prefs;
     // Initialize TLS and the connection pool on the first network worker, never on DTMB startup.
     private static class Transport {
@@ -56,6 +57,7 @@ final class IptvNetwork {
         this.context = context.getApplicationContext();
         this.prefs = prefs;
         history = new RouteHistory(prefs);
+        latency = new NodeLatencyStore(prefs);
     }
 
     private static void checkAddress(InetAddress address) throws UnknownHostException {

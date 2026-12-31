@@ -183,6 +183,7 @@ final class IptvCatalog {
         worker.execute(() -> {
             try {
                 store.change(id, column, value);
+                if ("delete".equals(column)) network.latency.clear(id);
                 publish(store.load(), 0);
                 post(() -> done.accept(true));
             } catch (Exception failure) {
@@ -298,6 +299,7 @@ final class IptvCatalog {
             changed.run();
             schedule();
             IptvStore.Feed f = feed(updated);
+            if (f != null && f.proxy()) network.latency.prune(f.id(), f.nodes());
             if (f != null && f.enabled() && !f.guide().isEmpty()) refreshGuide(f);
         });
     }

@@ -116,7 +116,7 @@ function youtubePage() {
         if (tab!=='youtube') return;
         const rows = list();
         for (const item of data.items) {
-            const meta = [item.author,item.live?'直播':item.duration,
+            const meta = [item.author,item.live?'直播':item.duration,item.dateLabel,
                 item.seconds?'已看至 '+Math.floor(item.seconds/60)+' 分 '+item.seconds%60+' 秒':''].filter(Boolean);
             rows.append(row(item.title,meta.join(' · '),()=>inspect(item,source)));
         }

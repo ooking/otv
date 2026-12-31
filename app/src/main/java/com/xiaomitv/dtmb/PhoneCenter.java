@@ -366,7 +366,10 @@ final class PhoneCenter {
         long ticket = cmd.getLong("ticket");
         if (node != null && channel == null) {
             probes.nodes(profile, java.util.Collections.singletonList(node), ticket,
-                    (name, answer) -> result.complete(answer));
+                    (name, answer) -> {
+                        catalog.network.latency.save(profile.id(), name, answer);
+                        result.complete(answer);
+                    });
         } else {
             probes.run(new IptvProbe(catalog.network, feed, channel, source, ticket, profile, node),
                     result::complete);

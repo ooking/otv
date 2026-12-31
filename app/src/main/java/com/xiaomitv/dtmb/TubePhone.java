@@ -74,7 +74,9 @@ final class TubePhone {
 
     private JSONObject items(List<Video> list)throws Exception{
         JSONArray rows=new JSONArray();
-        for(Video v:list)rows.put(v.json().put("seconds",tube.library.position(v)));
+        long now=System.currentTimeMillis();
+        for(Video v:list)rows.put(v.json().put("seconds",tube.library.position(v))
+                .put("dateLabel",TubeDates.label(v.published(),now,java.time.ZoneId.systemDefault(),java.util.Locale.CHINA)));
         return new JSONObject().put("items",rows);
     }
 }

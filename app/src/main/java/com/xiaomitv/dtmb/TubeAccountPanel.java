@@ -130,8 +130,7 @@ final class TubeAccountPanel implements TubeAccount.Listener {
         TubeSync data=account.snapshot();
         List<Option> choices=new ArrayList<>();
         if(data!=null){
-            choices.add(option(R.string.yt_cloud_channels,()->pages(R.string.yt_cloud_channels,data.channels,
-                    TubeSync.Channel::title,c->browser.get().author(c.title(),c.id()),0)));
+            choices.add(option(R.string.yt_cloud_channels,()->browser.get().subscriptions()));
             choices.add(option(R.string.yt_likes,()->browser.get().cloud(text(R.string.yt_likes),data.likes)));
             choices.add(option(R.string.yt_playlists,()->pages(R.string.yt_playlists,data.playlists,
                     TubeSync.Playlist::title,p->{

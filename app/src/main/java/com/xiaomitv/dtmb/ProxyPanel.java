@@ -206,6 +206,7 @@ final class ProxyPanel {
         boolean busy = next != null && catalog.updating(next.id());
         boolean lastFailed = next != null && catalog.updateFailed(next.id());
         boolean changed = !IptvNetwork.sameProfile(profile, next);
+        boolean switched = profile == null || next == null || profile.id() != next.id();
         if (policy != null && !changed && policy.equals(network.tubePolicy())
                 && enabled == network.tubeProxyEnabled() && ready == catalog.ready
                 && updating == busy && lastFailed == failed) {
@@ -213,7 +214,8 @@ final class ProxyPanel {
             return;
         }
         if (changed || busy) probes.cancel();
-        if (changed) nodes.reset();
+        if (switched) nodes.reset();
+        if (changed && next != null) nodes.loadReadings(network.latency.snapshot(next.id()));
         ready = catalog.ready;
         updating = busy;
         failed = lastFailed;
@@ -355,7 +357,8 @@ final class ProxyPanel {
             message(str("changed".equals(error) ? R.string.proxy_changed : R.string.proxy_stopped), false);
             return;
         }
-        String reading = nodes.saveReading(name, result);
+        NodeLatencyStore.Sample sample = network.latency.save(profile.id(), name, result);
+        String reading = nodes.saveReading(name, sample);
         if (result.optBoolean("ok")) passed++;
         sort.setEnabled(true);
         meter.setProgress(++completed);

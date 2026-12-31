@@ -9,6 +9,8 @@ import android.widget.ImageView;
 
 import com.xiaomitv.dtmb.TubeLibrary.Video;
 import org.schabi.newpipe.extractor.InfoItem;
+import org.schabi.newpipe.extractor.localization.ContentCountry;
+import org.schabi.newpipe.extractor.Page;
 import org.schabi.newpipe.extractor.ListExtractor;
 import org.schabi.newpipe.extractor.ServiceList;
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs;
@@ -39,6 +41,11 @@ final class TubeCatalog {
     private final ThreadPoolExecutor pages=pool(2,8), images=pool(3,256);
     private final ThreadPoolExecutor localImages=pool(1,256), watchedImages=pool(1,8);
     private final TubeCoverCache<Bitmap> covers;
+    private final DiskLruCache avatars;
+    // Preview requests should never delay an explicit search or opening a channel.
+    private final ThreadPoolExecutor previews=pool(2,8);
+    private final LruCache<String,Preview> recent=new LruCache<>(24);
+    private record Preview(long time,Uploads uploads) {}
     // Reuse the HTTP/2 pool for adjacent rows. Keep the lifetime below the bridge idle timeout.
     private static final class Session {
         final okhttp3.Dispatcher dispatcher=new okhttp3.Dispatcher();
@@ -102,6 +109,7 @@ final class TubeCatalog {
     }
 
     TubeCatalog(IptvNetwork network, Handler main, File cacheDir) {
+        avatars=new DiskLruCache(new File(cacheDir,"youtube-avatars"),".img",300,8*1024*1024,256*1024);
         covers=new TubeCoverCache<>(cacheDir,TubeLibrary.HISTORY_LIMIT,TubeCatalog::decodeCover,this::downloadCover);
         this.network=network;
         this.main=main;
@@ -131,6 +139,10 @@ final class TubeCatalog {
     enum Feed { SEARCH, LIVE, POPULAR }
 
     void load(String query,String owner,Feed feed,Consumer<List<Video>> done) {
+        load(query,owner,feed,"",done);
+    }
+
+    void load(String query,String owner,Feed feed,String region,Consumer<List<Video>> done) {
         Runnable task=()->{
             List<Video> found=null;
             try {
@@ -142,6 +154,7 @@ final class TubeCatalog {
                         String id=feed==Feed.LIVE?YoutubeLiveLinkHandlerFactory.KIOSK_ID:YoutubeTrendingExtractor.KIOSK_ID;
                         extractor=(KioskExtractor<?>)ServiceList.YouTube.getKioskList().getExtractorById(id,null);
                     }else extractor=ServiceList.YouTube.getSearchExtractor(query);
+                    if(!region.isEmpty())extractor.forceContentCountry(new ContentCountry(region));
                     extractor.fetchPage();
                     return videos(extractor.getInitialPage().getItems(),owner,feed==Feed.LIVE);
                 }));
@@ -151,6 +164,79 @@ final class TubeCatalog {
         };
         try { pages.execute(task); }
         catch(java.util.concurrent.RejectedExecutionException busy){done.accept(null);}
+    }
+
+    record Cursor(ListExtractor<? extends InfoItem> extractor, Page next) {}
+    record Uploads(List<Video> videos, Cursor cursor) {}
+
+    void preview(String owner,String name,Consumer<Uploads> done){
+        Preview hit=recent.get(owner);
+        if(hit!=null && SystemClock.elapsedRealtime()-hit.time()<5*60_000L){
+            done.accept(hit.uploads());
+            return;
+        }
+        uploads(owner,name,null,previews,page->{
+            if(page==null){done.accept(null);return;}
+            // Retain only four cards, never the extractor and its raw channel response.
+            Uploads cards=new Uploads(new ArrayList<>(page.videos().subList(0,Math.min(4,page.videos().size()))),null);
+            recent.put(owner,new Preview(SystemClock.elapsedRealtime(),cards));
+            done.accept(cards);
+        });
+    }
+
+    void uploads(String owner,String name,Cursor cursor,Consumer<Uploads> done){
+        uploads(owner,name,cursor,pages,done);
+    }
+
+    private void uploads(String owner,String name,Cursor cursor,ThreadPoolExecutor executor,Consumer<Uploads> done){
+        Runnable task=()->{
+            Uploads result=null;
+            try {
+                result=fetch(client->TubeNetwork.extract(client,()->{
+                    ListExtractor<? extends InfoItem> extractor;
+                    ListExtractor.InfoItemsPage<? extends InfoItem> page;
+                    if(cursor==null){
+                        extractor=ServiceList.YouTube.getChannelTabExtractorFromId(owner,ChannelTabs.VIDEOS);
+                        extractor.fetchPage();
+                        page=extractor.getInitialPage();
+                    }else{
+                        extractor=cursor.extractor();
+                        page=extractor.getPage(cursor.next());
+                    }
+                    return new Uploads(videos(page.getItems(),owner,false,name,Integer.MAX_VALUE),
+                            page.hasNextPage()?new Cursor(extractor,page.getNextPage()):null);
+                }));
+            }catch(IOException | LinkageError ignored){ }
+            Uploads ready=result;
+            main.post(()->{if(!closed)done.accept(ready);});
+        };
+        try {executor.execute(task);}
+        catch(java.util.concurrent.RejectedExecutionException busy){done.accept(null);}
+    }
+
+    void avatar(ImageView view,String address){
+        if(address.isEmpty())return;
+        HttpUrl url=HttpUrl.parse(address);
+        if(!TubeNetwork.allowed(url) || !(url.host().startsWith("yt3.") || url.host().endsWith(".ytimg.com")))return;
+        images.execute(()->{
+            try{
+                byte[] data=avatars.get(address);
+                Bitmap bitmap=data==null?null:decodeCover(data);
+                if(bitmap==null){
+                    data=fetch(client->{
+                        try(Response response=client.newCall(new Request.Builder().url(url).build()).execute()){
+                            if(!response.isSuccessful() || response.body()==null)throw new IOException();
+                            return IptvNetwork.bytes(response.body().byteStream(),256*1024);
+                        }
+                    });
+                    bitmap=decodeCover(data);
+                    if(bitmap==null)return;
+                    avatars.put(address,data);
+                }
+                Bitmap image=bitmap;
+                main.post(()->{if(!closed && view.isAttachedToWindow())view.setImageBitmap(image);});
+            }catch(IOException ignored){ }
+        });
     }
 
     static String owner(String url) {
@@ -164,6 +250,11 @@ final class TubeCatalog {
     }
 
     static List<Video> videos(List<? extends InfoItem> items,String owner,boolean onlyLive) {
+        return videos(items,owner,onlyLive,"YouTube",32);
+    }
+
+    private static List<Video> videos(List<? extends InfoItem> items,String owner,boolean onlyLive,
+                                      String fallback,int limit) {
         LinkedHashMap<String,Video> results=new LinkedHashMap<>();
         for(InfoItem item:items) {
             if(!(item instanceof StreamInfoItem info))continue;
@@ -173,10 +264,13 @@ final class TubeCatalog {
                 String id=Video.link(info.getUrl()).id();
                 String author=info.getUploaderName();
                 String channel=owner.isEmpty()?owner(info.getUploaderUrl()):owner;
-                results.putIfAbsent(id,new Video(id,info.getName(),author==null?"YouTube":author,
-                        channel,duration(info.getDuration()),live));
+                var date=info.getUploadDate();
+                var icons=info.getUploaderAvatars();
+                String avatar=icons==null || icons.isEmpty()?"":icons.get(0).getUrl();
+                results.putIfAbsent(id,new Video(id,info.getName(),author==null || author.isEmpty()?fallback:author,
+                        channel,duration(info.getDuration()),live,date==null?0:date.getInstant().toEpochMilli(),avatar));
             } catch(IllegalArgumentException ignored){ }
-            if(results.size()>=32)break;
+            if(results.size()>=limit)break;
         }
         return new ArrayList<>(results.values());
     }
@@ -259,6 +353,7 @@ final class TubeCatalog {
 
     void clearCovers(){
         coverGeneration++;
+        previews.getQueue().clear();
         localImages.getQueue().clear();
         images.getQueue().clear();
     }
@@ -266,6 +361,8 @@ final class TubeCatalog {
         closed=true;
         if(session!=null)session.cancel();
         pages.shutdownNow();
+        previews.shutdownNow();
+        recent.evictAll();
         localImages.shutdownNow();
         watchedImages.shutdownNow();
         images.shutdownNow();

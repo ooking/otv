@@ -21,13 +21,18 @@ final class TubeLibrary {
     private static final Pattern ID = Pattern.compile("[a-zA-Z0-9_-]{11}");
     static final Pattern AUTHOR = Pattern.compile("UC[a-zA-Z0-9_-]{22}");
     static final long FEED = 1L << 62;
-    record Video(String id, String title, String author, String owner, String duration, boolean live) {
+    record Video(String id, String title, String author, String owner, String duration, boolean live,
+                 long published, String avatar) {
+        Video(String id,String title,String author,String owner,String duration,boolean live){
+            this(id,title,author,owner,duration,live,0,"");
+        }
         Video {
             if (!valid(id)) throw new IllegalArgumentException();
             title = clean(title,140);
             if (title.isEmpty()) title = id;
             author = clean(author,70);
             owner = AUTHOR.matcher(owner).matches() ? owner : "";
+            avatar = avatar == null ? "" : avatar;
             duration = clean(duration,16);
         }
 
@@ -58,7 +63,7 @@ final class TubeLibrary {
 
         JSONObject json() throws JSONException {
             return new JSONObject().put("id",id).put("title",title).put("author",author)
-                    .put("owner",owner).put("duration",duration).put("live",live);
+                    .put("owner",owner).put("duration",duration).put("live",live).put("published",published);
         }
     }
 
@@ -71,16 +76,19 @@ final class TubeLibrary {
         prefs = context.getSharedPreferences("youtube_local",Context.MODE_PRIVATE);
     }
 
+    String region(){ return prefs.getString("discovery_region",""); }
+    void region(String code){ prefs.edit().putString("discovery_region",code).apply(); }
+
     List<Video> list(Shelf shelf) {
         List<Video> entries = lists.get(shelf);
         if (entries!=null) return entries;
         entries = new ArrayList<>();
         try {
             JSONArray raw = new JSONArray(prefs.getString(shelf.name(),"[]"));
-            for(int i=0;i<raw.length() && i<100;i++) {
+            for(int i=0;i<raw.length() && i<HISTORY_LIMIT;i++) {
                 JSONObject o=raw.optJSONObject(i);
                 if(o!=null && valid(o.optString("id"))) entries.add(new Video(o.optString("id"),o.optString("title"),
-                        o.optString("author"),o.optString("owner"),o.optString("duration"),o.optBoolean("live")));
+                        o.optString("author"),o.optString("owner"),o.optString("duration"),o.optBoolean("live"),o.optLong("published"),o.optString("avatar")));
             }
         } catch (JSONException ignored) { }
         entries = Collections.unmodifiableList(entries);
@@ -109,7 +117,11 @@ final class TubeLibrary {
         if(entries.size()>limit) edit.remove("pos_"+entries.remove(limit).id);
         if(shelf==Shelf.HISTORY && !add) edit.remove("pos_"+video.id);
         JSONArray json=new JSONArray();
-        try { for(Video item:entries) json.put(item.json()); }
+        try { for(Video item:entries) {
+            JSONObject row=item.json();
+            if(shelf==Shelf.FOLLOWING)row.put("avatar",item.avatar());
+            json.put(row);
+        } }
         catch (JSONException impossible) { throw new IllegalStateException(impossible); }
         lists.put(shelf,Collections.unmodifiableList(entries));
         edit.putString(shelf.name(),json.toString()).apply();

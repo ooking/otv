@@ -30,6 +30,7 @@ final class TubeNetwork extends Downloader {
         return host.equals("youtube.com") || host.endsWith(".youtube.com")
                 || host.equals("youtubei.googleapis.com") || host.equals("www.googleapis.com")
                 || host.endsWith(".googlevideo.com") || host.endsWith(".ytimg.com")
+                || host.equals("yt3.ggpht.com") || host.equals("yt3.googleusercontent.com")
                 || host.equals("youtu.be") || host.endsWith(".youtube-nocookie.com");
     }
 

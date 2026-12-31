@@ -111,9 +111,10 @@ final class TubeApi {
     List<JSONObject> list(String endpoint,int pages,String fields,String... params)throws Exception{
         List<JSONObject> result=new ArrayList<>();
         String token="";
+        java.util.Set<String> seen=new java.util.HashSet<>();
         for(int page=0;page<pages;page++){
             Request.Builder request=data(endpoint,params);
-            HttpUrl.Builder url=request.build().url().newBuilder().addQueryParameter("part","snippet")
+            HttpUrl.Builder url=request.build().url().newBuilder().addQueryParameter("part",endpoint.equals("playlistItems")?"snippet,contentDetails":"snippet")
                     .addQueryParameter("maxResults","50").addQueryParameter("fields","nextPageToken,items("+fields+")");
             if(!token.isEmpty())url.addQueryParameter("pageToken",token);
             JSONObject response=exchange(request.url(url.build()).build(),false);
@@ -121,6 +122,7 @@ final class TubeApi {
             if(items!=null)for(int i=0;i<items.length();i++)result.add(items.getJSONObject(i));
             token=response.optString("nextPageToken");
             if(token.isEmpty())break;
+            if(!seen.add(token))throw new IOException("Repeated YouTube page token");
         }
         return result;
     }

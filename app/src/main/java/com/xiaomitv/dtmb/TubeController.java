@@ -483,7 +483,11 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         String summary=type==C.TRACK_TYPE_VIDEO?player.qualityLabel():player.trackSummary(type);
         return setting(label,icon,summary,()->{
             closeDialog();
-            dialog=player.tracks(type,label,()->controls(label));
+            if(type==C.TRACK_TYPE_TEXT){
+                dialog=player.subtitleMenu(d->dialog=d,()->controls(label));
+            }else{
+                dialog=player.tracks(type,label,()->controls(label));
+            }
         });
     }
 

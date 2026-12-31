@@ -10,15 +10,13 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 
-import org.json.JSONObject;
-
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** The list owns transient readings. A latency sample is never a playback history sample. */
+/** 展示并维护当前代理订阅的节点测速读数。测速读数与真实播放历史严格分离。 */
 final class ProxyNodeList extends BaseAdapter {
     private record Reading(int ms, String text) {}
     private static final String AUTOMATIC = ""; // Node names are non-empty.
@@ -91,16 +89,34 @@ final class ProxyNodeList extends BaseAdapter {
         }
     }
 
-    String saveReading(String name, JSONObject response) {
-        int ms = response.optBoolean("ok") ? response.optInt("ms", -1) : -1;
-        String text = ms >= 0 ? ms + " ms" : failure(response);
-        readings.put(name, new Reading(ms, text));
-        return text;
+    void loadReadings(Map<String, NodeLatencyStore.Sample> samples) {
+        readings.clear();
+        if (samples == null || samples.isEmpty()) return;
+        for (Map.Entry<String, NodeLatencyStore.Sample> entry : samples.entrySet()) {
+            NodeLatencyStore.Sample sample = entry.getValue();
+            if (sample != null) readings.put(entry.getKey(), toReading(sample));
+        }
     }
 
-    private String failure(JSONObject answer) {
-        if (answer.has("code")) return "HTTP " + answer.optInt("code");
-        return context.getString(switch (answer.optString("error")) {
+    String saveReading(String name, NodeLatencyStore.Sample sample) {
+        if (sample == null) {
+            Reading existing = readings.get(name);
+            return existing != null ? existing.text() : "—";
+        }
+        Reading reading = toReading(sample);
+        readings.put(name, reading);
+        return reading.text();
+    }
+
+    private Reading toReading(NodeLatencyStore.Sample sample) {
+        int ms = sample.ok() ? sample.ms() : -1;
+        String text = ms >= 0 ? ms + " ms" : failure(sample.code(), sample.error());
+        return new Reading(ms, text);
+    }
+
+    private String failure(int code, String error) {
+        if (code > 0) return "HTTP " + code;
+        return context.getString(switch (error == null ? "" : error) {
             case "timeout" -> R.string.ip_timeout;
             case "nodeDns", "nodeBlocked", "dns" -> R.string.ip_latency_dns;
             case "nodeTls", "tls" -> R.string.ip_latency_tls;

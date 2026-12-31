@@ -42,7 +42,13 @@ const probes = (() => {
     const nodeNote='电视通过指定节点访问 https://www.gstatic.com/generate_204，计时到收到 HTTP 204，包含节点初始化、建连和 TLS 握手。测试站点可用不代表频道可播放。';
     function nodeReport(feed) {
         const report=nodeReports.get(feed.id);
-        return report?.items[0].feed.updated===feed.updated ? report : null;
+        if (report?.items[0].feed.updated===feed.updated) return report;
+        // 回退读取电视持久化保存的上一次节点测速结果
+        if (!feed.active) return null;
+        const saved=state.nodes.filter(n=>n.latency).map(node=>({feed,node,answer:node.latency}));
+        if (!saved.length) return null;
+        const at=saved.reduce((max,i)=>Math.max(max,i.answer.at||0),0)||Date.now();
+        return {items:saved,at};
     }
     function nodes(feed) {
         const last=nodeReport(feed);
@@ -121,8 +127,18 @@ const probes = (() => {
     }
     function saveReports(items) {
         if (items[0]?.node) {
-            const done=items.filter(i=>i.answer);
-            if (done.length) nodeReports.set(done[0].feed.id,{items:done,at:Date.now()});
+            const done=items.filter(i=>i.answer && i.answer.error!=='stopped' && i.answer.error!=='changed');
+            if (!done.length) return;
+            const now=Date.now();
+            const feed=done[0].feed;
+            // 按节点合并更新，保留未重测节点的上一次测速数据
+            const merged=new Map((nodeReport(feed)?.items||[]).map(i=>[i.node.value,i]));
+            for (const item of done) {
+                const saved={...item.answer,at:now};
+                item.node.latency=saved;
+                merged.set(item.node.value,{...item,answer:saved});
+            }
+            nodeReports.set(feed.id,{items:Array.from(merged.values()),at:now});
             return;
         }
         const groups=new Map();
@@ -235,7 +251,7 @@ const probes = (() => {
         draw('all');
         show('检测结果 · '+timeText(at),null,null,...(message?[foot(message)]:[]),list(...overview),table,
             foot(testingNodes?nodeNote:channels.length?notes:'订阅解析通过仅代表配置可读取。'),
-            foot('检测结果仅保留在当前页面，刷新页面后清除。'));
+            foot(testingNodes?'节点测速结果已保存在电视上，下次测速时更新。':'检测结果仅保留在当前页面，刷新页面后清除。'));
         function inspect(item) {
             const {feed,channel,answer:a}=item;
             const lines=[row('检测线路',null,null,route(a)),row('首次响应',null,null,ms(a.first))];

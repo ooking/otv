@@ -118,9 +118,16 @@ final class PhoneSettings {
                     }
                     sources.put(item);
                 }
-                if (active != null) for (String route : catalog.network.history.order(active,0)) {
-                    nodes.put(new JSONObject().put("value",route).put("name",IptvNetwork.label(route))
-                            .put("ms",catalog.network.history.timing(route)));
+                if (active != null) {
+                    var latencies = catalog.network.latency.snapshot(active.id());
+                    for (String route : catalog.network.history.order(active,0)) {
+                        String nodeName = IptvNetwork.label(route);
+                        JSONObject item = new JSONObject().put("value",route).put("name",nodeName)
+                                .put("ms",catalog.network.history.timing(route));
+                        NodeLatencyStore.Sample sample = latencies.get(nodeName);
+                        if (sample != null) item.put("latency",sample.toJson());
+                        nodes.put(item);
+                    }
                 }
                 Set<?> favorites = saved.get("favorites") instanceof Set<?> f ? f : Collections.emptySet();
                 Set<?> hidden = saved.get(ChannelManager.PREF_HIDDEN_CHANNELS) instanceof Set<?> h

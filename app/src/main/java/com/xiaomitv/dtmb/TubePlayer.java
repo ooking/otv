@@ -11,8 +11,11 @@ import android.widget.FrameLayout;
 
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
+import androidx.media3.common.Format;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.text.CueGroup;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
@@ -26,13 +29,19 @@ import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException;
 import org.schabi.newpipe.extractor.exceptions.ContentNotSupportedException;
 import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException;
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException;
+import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class TubePlayer {
@@ -44,6 +53,12 @@ final class TubePlayer {
         void resolved(Video video,List<Video> related);
     }
 
+    private static final String PREF_SUB_PRIMARY="yt_sub_primary";
+    private static final String PREF_SUB_SECONDARY="yt_sub_secondary";
+    private static final String PREF_SUB_SCALE="yt_sub_scale";
+    private static final String PREF_SUB_BOTTOM="yt_sub_bottom";
+    private static final long SECONDARY_SYNC_MS=120L;
+
     private final Activity activity;
     private final Handler main;
     private final FrameLayout host;
@@ -51,7 +66,9 @@ final class TubePlayer {
     private final IptvNetwork network;
     private final SharedPreferences prefs;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final ExecutorService subtitleWorker=Executors.newSingleThreadExecutor();
     private final Runnable tick=this::report;
+    private final Runnable secondaryTick=this::syncSecondarySubtitle;
     private final Runnable timeout=()->retry(PlaybackException.ERROR_CODE_TIMEOUT);
     private PlayerView view;
     private TubeSubtitles subtitleOverlay;
@@ -59,16 +76,23 @@ final class TubePlayer {
     private ExoPlayer player;
     private Video current;
     private OkHttpDataSource.Factory dataSource;
+    private OkHttpClient mediaClient;
     private List<MediaSource> sources=Collections.emptyList();
+    private List<TubeDualSubtitles.Track> captionTracks=Collections.emptyList();
     private List<String> routes=Collections.emptyList();
     private String route;
     private int routeIndex, sourceIndex;
     private long started, resumeMs;
     private volatile int generation;
     private Future<?> pending;
+    private Future<?> secondaryPending;
+    private volatile int secondaryGeneration;
     private volatile OkHttpClient client;
-    private boolean firstFrame, autoplay, refreshed;
+    private boolean firstFrame, autoplay, refreshed, dualSubtitlesRestored;
     private float speed=1;
+    private String secondaryTrackId="";
+    private String secondaryTrackLabel="";
+    private TubeWebVtt secondaryVtt=TubeWebVtt.EMPTY;
 
     TubePlayer(Activity activity, Handler main, FrameLayout host, Listener listener, IptvNetwork network){
         this.activity=activity;
@@ -94,6 +118,7 @@ final class TubePlayer {
         host.addView(view,new FrameLayout.LayoutParams(-1,-1));
 
         subtitleOverlay=new TubeSubtitles(activity);
+        applySubtitleStyle();
         host.addView(subtitleOverlay,new FrameLayout.LayoutParams(-1,-1));
         TvStyle style=new TvStyle(activity);
         // 居中加载浮层：展示视频标题与当前解析/线路/缓冲状态，避免黑屏盲等
@@ -156,8 +181,10 @@ final class TubePlayer {
                         OkHttpClient media=transport.newBuilder().callTimeout(0,TimeUnit.SECONDS)
                                 .addInterceptor(streams.captionCache(activity.getCacheDir()))
                                 .build();
+                        mediaClient=media;
                         dataSource=new OkHttpDataSource.Factory(media).setUserAgent(TubeNetwork.AGENT);
                         sources=streams.sources(dataSource);
+                        captionTracks=Collections.unmodifiableList(streams.subtitleTracks);
                         current=streams.details;
                         listener.resolved(current,streams.related);
                         sourceIndex=0;
@@ -197,11 +224,17 @@ final class TubePlayer {
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),true);
         int limit=prefs.getInt("video_limit",0);
         String audio=prefs.getString("audio_pref","");
-        String text=prefs.getString("text_pref","");
+        TubeDualSubtitles.Preference primaryPref=loadPrimaryPreference();
+        boolean hasExternalCaptions=!captionTracks.isEmpty();
+        // 点播双字幕在 onTracksChanged 时按偏好精确恢复；无外部 VTT 的直播流沿用单字幕语言偏好
+        boolean disableInitialText=hasExternalCaptions || primaryPref==null || primaryPref.disabled();
+        String initialTextLang=!disableInitialText && !primaryPref.language().isEmpty()
+                ? primaryPref.language() : null;
+        dualSubtitlesRestored=false;
         exo.setTrackSelectionParameters(exo.getTrackSelectionParameters().buildUpon()
                 .setPreferredAudioLanguage(audio.isEmpty()?null:audio)
-                .setPreferredTextLanguage(text.isEmpty() || text.equals("off")?null:text)
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT,text.equals("off"))
+                .setPreferredTextLanguage(initialTextLang)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT,disableInitialText)
                 .setMaxVideoSize(Integer.MAX_VALUE,limit==0?Integer.MAX_VALUE:limit).build());
         exo.addListener(new Player.Listener(){
             @Override public void onRenderedFirstFrame(){
@@ -212,6 +245,16 @@ final class TubePlayer {
                 if(!IptvNetwork.DIRECT.equals(route))
                     network.history.success(TubeLibrary.FEED,route,(int)(SystemClock.elapsedRealtime()-started));
             }
+            @Override public void onTracksChanged(Tracks tracks){
+                if(exo!=player || dualSubtitlesRestored || captionTracks.isEmpty())return;
+                boolean hasText=false;
+                for(Tracks.Group group:tracks.getGroups()){
+                    if(group.getType()==C.TRACK_TYPE_TEXT && group.length>0){hasText=true;break;}
+                }
+                if(!hasText)return;
+                dualSubtitlesRestored=true;
+                restoreDualSubtitles(exo,tracks);
+            }
             @Override public void onPlaybackStateChanged(int state){
                 if(exo!=player)return;
                 main.removeCallbacks(timeout);
@@ -221,9 +264,11 @@ final class TubePlayer {
                 }else if(state==Player.STATE_READY){
                     hideLoading();
                     report();
+                    syncSecondarySubtitle();
                 }else if(state==Player.STATE_ENDED){
                     hideLoading();
                     main.removeCallbacks(tick);
+                    main.removeCallbacks(secondaryTick);
                     main.post(()->{if(exo==player)listener.ended(current);});
                 }
             }
@@ -232,7 +277,10 @@ final class TubePlayer {
                 subtitleOverlay.setCues(cueGroup.cues);
             }
             @Override public void onIsPlayingChanged(boolean playing){
-                if(exo==player && exo.getPlaybackState()!=Player.STATE_ENDED)report();
+                if(exo==player && exo.getPlaybackState()!=Player.STATE_ENDED){
+                    report();
+                    syncSecondarySubtitle();
+                }
             }
             @Override public void onPlayerError(PlaybackException error){
                 main.post(()->{if(player==exo)retry(error.errorCode);});
@@ -312,9 +360,308 @@ final class TubePlayer {
             if(length>0)resumeMs=Math.min(length,resumeMs);
             player.seekTo(resumeMs);
             report();
+            syncSecondarySubtitle();
         }
     }
+
+    ExoPlayer activePlayer(){return player;}
+    List<TubeDualSubtitles.Track> captionTracks(){return captionTracks;}
+    String secondaryTrackId(){return secondaryTrackId;}
+
+    /** 返回当前生效主字幕轨道对应的元数据 ID（无主字幕或直播内嵌字幕时返回空串）。 */
+    String primaryTrackId(){
+        if(player==null)return "";
+        for(Tracks.Group group:player.getCurrentTracks().getGroups()){
+            if(group.getType()!=C.TRACK_TYPE_TEXT)continue;
+            for(int i=0;i<group.length;i++){
+                if(!group.isTrackSelected(i))continue;
+                TubeDualSubtitles.Track matched=findCaptionTrack(group.getTrackFormat(i));
+                if(matched!=null)return matched.id();
+                Format f=group.getTrackFormat(i);
+                return f.id!=null?f.id:"";
+            }
+        }
+        return "";
+    }
+
+    /** 返回当前主字幕显示名称，关闭时返回空串。 */
+    String primarySubtitleLabel(){
+        if(player==null)return "";
+        if(player.getTrackSelectionParameters().disabledTrackTypes.contains(C.TRACK_TYPE_TEXT))return "";
+        for(Tracks.Group group:player.getCurrentTracks().getGroups()){
+            if(group.getType()!=C.TRACK_TYPE_TEXT)continue;
+            for(int i=0;i<group.length;i++){
+                if(!group.isTrackSelected(i))continue;
+                Format f=group.getTrackFormat(i);
+                if(f.label!=null && !f.label.isEmpty())return f.label;
+                if(f.language!=null && !f.language.isEmpty())return f.language;
+                return activity.getString(R.string.ip_auto);
+            }
+        }
+        return "";
+    }
+
+    /** 返回当前次字幕显示名称，关闭时返回空串。 */
+    String secondarySubtitleLabel(){
+        return secondaryTrackLabel;
+    }
+
+    /** 返回右侧播放设置面板上的双字幕摘要文案。 */
+    String subtitleSummary(){
+        String primary=primarySubtitleLabel();
+        String secondary=secondarySubtitleLabel();
+        if(!primary.isEmpty() && !secondary.isEmpty())return primary+" + "+secondary;
+        if(!primary.isEmpty())return primary;
+        if(!secondary.isEmpty())return activity.getString(R.string.yt_sub_secondary_only,secondary);
+        return activity.getString(R.string.subtitle_off);
+    }
+
+    /** 手动选中主字幕；若与当前次字幕相同，自动关闭次字幕避免重复显示。 */
+    void selectPrimarySubtitle(Tracks.Group group,int trackIndex){
+        if(player==null)return;
+        Format format=group.getTrackFormat(trackIndex);
+        TrackSelectionOverride override=new TrackSelectionOverride(group.getMediaTrackGroup(),trackIndex);
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT,false)
+                .setOverrideForType(override).build());
+        TubeDualSubtitles.Track meta=findCaptionTrack(format);
+        if(meta!=null){
+            savePrimaryPreference(TubeDualSubtitles.Preference.fromTrack(meta));
+            if(meta.id().equals(secondaryTrackId)){
+                clearSecondarySubtitle(true);
+            }
+        }else{
+            String lang=format.language==null?"":format.language;
+            savePrimaryPreference(lang.isEmpty()
+                    ? TubeDualSubtitles.Preference.off()
+                    : new TubeDualSubtitles.Preference(false,lang,false,false));
+        }
+    }
+
+    /** 手动关闭主字幕并持久化偏好。 */
+    void disablePrimarySubtitle(){
+        if(player!=null){
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT,true).build());
+        }
+        if(subtitleOverlay!=null)subtitleOverlay.setCues(Collections.emptyList());
+        savePrimaryPreference(TubeDualSubtitles.Preference.off());
+    }
+
+    /** 手动选中次字幕；若与当前主字幕相同，自动关闭主字幕避免重复显示。 */
+    void selectSecondarySubtitle(TubeDualSubtitles.Track track){
+        if(player==null || track==null)return;
+        if(track.id().equals(primaryTrackId())){
+            disablePrimarySubtitle();
+        }
+        saveSecondaryPreference(TubeDualSubtitles.Preference.fromTrack(track));
+        loadSecondaryTrack(track,true);
+    }
+
+    /** 手动关闭次字幕并持久化偏好。 */
+    void disableSecondarySubtitle(){
+        clearSecondarySubtitle(true);
+    }
+
+    /** 一键关闭主字幕和次字幕。 */
+    void disableAllSubtitles(){
+        disablePrimarySubtitle();
+        clearSecondarySubtitle(true);
+    }
+
+    int subtitleScalePercent(){
+        return TubeSubtitles.clampScale(prefs.getInt(PREF_SUB_SCALE,TubeSubtitles.DEFAULT_SCALE_PERCENT));
+    }
+
+    void setSubtitleScalePercent(int percent){
+        int clamped=TubeSubtitles.clampScale(percent);
+        prefs.edit().putInt(PREF_SUB_SCALE,clamped).apply();
+        if(subtitleOverlay!=null)subtitleOverlay.setScalePercent(clamped);
+    }
+
+    int subtitleBottomPercent(){
+        return TubeSubtitles.clampBottom(prefs.getInt(PREF_SUB_BOTTOM,TubeSubtitles.DEFAULT_BOTTOM_PERCENT));
+    }
+
+    void setSubtitleBottomPercent(int percent){
+        int clamped=TubeSubtitles.clampBottom(percent);
+        prefs.edit().putInt(PREF_SUB_BOTTOM,clamped).apply();
+        if(subtitleOverlay!=null)subtitleOverlay.setBottomPercent(clamped);
+    }
+
+    void setSubtitlePreview(boolean enabled){
+        if(subtitleOverlay==null)return;
+        subtitleOverlay.setPreview(
+                enabled,
+                activity.getString(R.string.yt_sub_preview_primary),
+                activity.getString(R.string.yt_sub_preview_secondary)
+        );
+    }
+
+    private void applySubtitleStyle(){
+        if(subtitleOverlay==null)return;
+        subtitleOverlay.setScalePercent(subtitleScalePercent());
+        subtitleOverlay.setBottomPercent(subtitleBottomPercent());
+    }
+
+    private TubeDualSubtitles.Preference loadPrimaryPreference(){
+        String raw=prefs.getString(PREF_SUB_PRIMARY,null);
+        if(raw!=null)return TubeDualSubtitles.decode(raw);
+        // 兼容升级前保存在 text_pref 的单字幕语言设置
+        String legacy=prefs.getString("text_pref","");
+        return TubeDualSubtitles.decode(legacy);
+    }
+
+    private TubeDualSubtitles.Preference loadSecondaryPreference(){
+        return TubeDualSubtitles.decode(prefs.getString(PREF_SUB_SECONDARY,"off"));
+    }
+
+    private void savePrimaryPreference(TubeDualSubtitles.Preference pref){
+        prefs.edit().putString(PREF_SUB_PRIMARY,TubeDualSubtitles.encode(pref)).apply();
+    }
+
+    private void saveSecondaryPreference(TubeDualSubtitles.Preference pref){
+        prefs.edit().putString(PREF_SUB_SECONDARY,TubeDualSubtitles.encode(pref)).apply();
+    }
+
+    private void restoreDualSubtitles(ExoPlayer exo,Tracks tracks){
+        TubeDualSubtitles.Preference primaryPref=loadPrimaryPreference();
+        TubeDualSubtitles.Track primaryMatch=TubeDualSubtitles.match(primaryPref,captionTracks,"");
+        String appliedPrimaryId="";
+        if(primaryMatch!=null){
+            TrackSelectionOverride override=findTextOverride(tracks,primaryMatch);
+            if(override!=null){
+                appliedPrimaryId=primaryMatch.id();
+                exo.setTrackSelectionParameters(exo.getTrackSelectionParameters().buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT,false)
+                        .setOverrideForType(override).build());
+            }
+        }
+        TubeDualSubtitles.Preference secondaryPref=loadSecondaryPreference();
+        TubeDualSubtitles.Track secondaryMatch=TubeDualSubtitles.match(
+                secondaryPref,captionTracks,appliedPrimaryId);
+        if(secondaryMatch!=null){
+            loadSecondaryTrack(secondaryMatch,false);
+        }
+    }
+
+    private TubeDualSubtitles.Track findCaptionTrack(Format format){
+        if(format==null || captionTracks.isEmpty())return null;
+        if(format.id!=null && !format.id.isEmpty()){
+            for(TubeDualSubtitles.Track track:captionTracks){
+                if(format.id.equals(track.id()))return track;
+            }
+        }
+        String normLang=TubeDualSubtitles.normalizeLanguage(format.language);
+        for(TubeDualSubtitles.Track track:captionTracks){
+            if(format.label!=null && format.label.equals(track.label())
+                    && normLang.equals(TubeDualSubtitles.normalizeLanguage(track.language()))){
+                return track;
+            }
+        }
+        return null;
+    }
+
+    private static TrackSelectionOverride findTextOverride(Tracks tracks,TubeDualSubtitles.Track target){
+        String normLang=TubeDualSubtitles.normalizeLanguage(target.language());
+        TrackSelectionOverride fallback=null;
+        for(Tracks.Group group:tracks.getGroups()){
+            if(group.getType()!=C.TRACK_TYPE_TEXT)continue;
+            for(int i=0;i<group.length;i++){
+                if(!group.isTrackSupported(i))continue;
+                Format f=group.getTrackFormat(i);
+                if(target.id().equals(f.id)){
+                    return new TrackSelectionOverride(group.getMediaTrackGroup(),i);
+                }
+                if(fallback==null && target.label().equals(f.label)
+                        && normLang.equals(TubeDualSubtitles.normalizeLanguage(f.language))){
+                    fallback=new TrackSelectionOverride(group.getMediaTrackGroup(),i);
+                }
+            }
+        }
+        return fallback;
+    }
+
+    private void loadSecondaryTrack(TubeDualSubtitles.Track track,boolean notifyOnError){
+        clearSecondarySubtitle(false);
+        if(track==null || track.url().isEmpty() || mediaClient==null)return;
+        HttpUrl parsedUrl=HttpUrl.parse(track.url());
+        if(parsedUrl==null || !TubeNetwork.allowed(parsedUrl))return;
+
+        int token=generation;
+        int secToken=secondaryGeneration;
+        secondaryTrackId=track.id();
+        secondaryTrackLabel=track.label();
+        OkHttpClient fetchClient=mediaClient.newBuilder().callTimeout(15,TimeUnit.SECONDS).build();
+
+        secondaryPending=subtitleWorker.submit(()->{
+            TubeWebVtt parsed=TubeWebVtt.EMPTY;
+            boolean ok=false;
+            Request req=new Request.Builder()
+                    .url(parsedUrl)
+                    .header("User-Agent",TubeNetwork.AGENT)
+                    .build();
+            try(Response resp=fetchClient.newCall(req).execute()){
+                if(resp.isSuccessful() && TubeNetwork.allowed(resp.request().url())){
+                    ResponseBody body=resp.body();
+                    if(body!=null){
+                        parsed=TubeWebVtt.parse(body.string());
+                        ok=true;
+                    }
+                }
+            }catch(IOException | RuntimeException ignored){ }
+
+            TubeWebVtt finalVtt=parsed;
+            boolean succeeded=ok;
+            main.post(()->{
+                if(token!=generation || secToken!=secondaryGeneration || player==null)return;
+                if(!succeeded){
+                    secondaryTrackId="";
+                    secondaryTrackLabel="";
+                    secondaryVtt=TubeWebVtt.EMPTY;
+                    if(subtitleOverlay!=null)subtitleOverlay.setSecondaryText("");
+                    if(notifyOnError){
+                        android.widget.Toast.makeText(activity,R.string.yt_sub_secondary_failed,
+                                android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                    return;
+                }
+                secondaryVtt=finalVtt;
+                syncSecondarySubtitle();
+            });
+        });
+    }
+
+    private void clearSecondarySubtitle(boolean saveOff){
+        main.removeCallbacks(secondaryTick);
+        secondaryGeneration++;
+        if(secondaryPending!=null){
+            secondaryPending.cancel(true);
+            secondaryPending=null;
+        }
+        secondaryTrackId="";
+        secondaryTrackLabel="";
+        secondaryVtt=TubeWebVtt.EMPTY;
+        if(subtitleOverlay!=null)subtitleOverlay.setSecondaryText("");
+        if(saveOff)saveSecondaryPreference(TubeDualSubtitles.Preference.off());
+    }
+
+    private void syncSecondarySubtitle(){
+        main.removeCallbacks(secondaryTick);
+        if(player==null || subtitleOverlay==null || secondaryVtt.isEmpty()){
+            if(subtitleOverlay!=null)subtitleOverlay.setSecondaryText("");
+            return;
+        }
+        long pos=Math.max(0L,player.getCurrentPosition());
+        subtitleOverlay.setSecondaryText(secondaryVtt.textAt(pos));
+        if(player.isPlaying()){
+            main.postDelayed(secondaryTick,SECONDARY_SYNC_MS);
+        }
+    }
+
     String trackSummary(int type){
+        if(type==C.TRACK_TYPE_TEXT)return subtitleSummary();
         if(player==null)return "";
         for(var group:player.getCurrentTracks().getGroups()){
             if(group.getType()!=type)continue;
@@ -326,7 +673,7 @@ final class TubePlayer {
                 return activity.getString(R.string.ip_auto);
             }
         }
-        return activity.getString(type==C.TRACK_TYPE_TEXT?R.string.subtitle_off:R.string.ip_auto);
+        return activity.getString(R.string.ip_auto);
     }
 
     Dialog tracks(int type,int title,Runnable onBack){
@@ -334,12 +681,19 @@ final class TubePlayer {
         return TubeTracks.show(activity,player,type,title,()->player,onBack);
     }
 
+    Dialog subtitleMenu(Consumer<Dialog> onDialogChanged,Runnable onBack){
+        if(player==null)return null;
+        return TubeTracks.showSubtitles(activity,this,onDialogChanged,onBack);
+    }
+
     private void releasePlayer(){
         main.removeCallbacks(tick);
+        main.removeCallbacks(secondaryTick);
         main.removeCallbacks(timeout);
+        clearSecondarySubtitle(false);
         ExoPlayer old=player;
         player=null;
-        if(subtitleOverlay!=null)subtitleOverlay.setCues(Collections.emptyList());
+        if(subtitleOverlay!=null)subtitleOverlay.clear();
         if(old!=null){view.setPlayer(null);old.release();}
     }
     private static void cancel(OkHttpClient session){
@@ -356,8 +710,10 @@ final class TubePlayer {
         client=null;
         if(old!=null)cancel(old);
         releasePlayer();
+        mediaClient=null;
         dataSource=null;
         sources=Collections.emptyList();
+        captionTracks=Collections.emptyList();
         sourceIndex=0;
         route=null;
     }
@@ -370,5 +726,5 @@ final class TubePlayer {
         loadingBox=null;
         current=null;
     }
-    void destroy(){stop();worker.shutdownNow();}
+    void destroy(){stop();worker.shutdownNow();subtitleWorker.shutdownNow();}
 }
