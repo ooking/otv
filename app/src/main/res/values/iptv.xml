@@ -57,7 +57,6 @@
     <string name="ip_pair_error">Unable to start phone management. Please check the TV LAN connection.</string>
     <string name="ip_remote">Enter with remote</string>
     <string name="ip_recent">Recently watched</string>
-    <string name="ip_groups">Channel groups</string>
     <string name="ip_browse">Browse</string>
     <string name="ip_search">Search all channels by name, number or group</string>
     <string name="ip_empty">No channels in this group</string>

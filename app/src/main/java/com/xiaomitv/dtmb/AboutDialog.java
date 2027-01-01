@@ -47,7 +47,7 @@ final class AboutDialog extends Dialog {
         hero.setGravity(Gravity.CENTER_VERTICAL);
 
         ImageView appIcon = new ImageView(context);
-        appIcon.setImageResource(R.drawable.tv_icon);
+        appIcon.setImageResource(R.drawable.otv_logo);
         appIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(style.dp(52), style.dp(52));
         iconLp.rightMargin = style.dp(16);

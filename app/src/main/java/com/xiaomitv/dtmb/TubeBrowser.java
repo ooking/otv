@@ -88,7 +88,7 @@ final class TubeBrowser {
 
     // 底部快捷条/相关推荐模式控件
     private Button quickActive;
-    private UploadGrid uploads;
+    private VideoGrid videoGrid;
     private TvComponents.PillBar libraryBar;
     private String libraryFilter = "all";
     private final HashMap<String, Position> libraryPositions = new HashMap<>();
@@ -114,6 +114,7 @@ final class TubeBrowser {
     private Dialog searchDialog;
     private int cardWidth;
     private final List<View> rows = new ArrayList<>();
+    private final HashMap<View, View> rowHeadings = new HashMap<>();
     private final List<Runnable> redraw = new ArrayList<>();
 
     TubeBrowser(Activity activity, TvStyle style, TubeLibrary library, TubeCatalog catalog,
@@ -179,8 +180,11 @@ final class TubeBrowser {
     void restore() {
         container.setVisibility(View.VISIBLE);
         if (navRail != null) navRail.refreshTheme();
-        if (uploads==null) for (Runnable draw : redraw) draw.run();
-        else if (uploads.center>=0) uploads.near(uploads.center);
+        if (videoGrid == null) {
+            for (Runnable draw : redraw) draw.run();
+        } else {
+            videoGrid.refreshVisible();
+        }
         if (focus.pending() || savedFocus == null || !savedFocus.isShown() || !savedFocus.requestFocus())
             focusContent();
         savedFocus = null;
@@ -520,8 +524,9 @@ final class TubeBrowser {
         focus.reset(restore, enter);
         tab = next;
         rows.clear();
+        rowHeadings.clear();
         redraw.clear();
-        uploads = null;
+        videoGrid = null;
         libraryBar = null;
 
         catalog.clearCovers();
@@ -563,14 +568,11 @@ final class TubeBrowser {
             }
             case AUTHOR -> {
                 String name = related == null ? authorName : related.author();
-                if (full && TubeLibrary.AUTHOR.matcher(authorId).matches()) {
-                    uploads = new UploadGrid(request, authorId, name);
-                    uploads.next();
-                } else load(request, name, name, related == null ? authorId : related.owner(), Feed.SEARCH);
+                load(request, name, name, related == null ? authorId : related.owner(), Feed.SEARCH);
             }
             case CLOUD -> {
                 if (cloudVideos.isEmpty()) message(R.string.yt_cloud_empty);
-                else section(cloudTitle, cloudVideos);
+                else grid(cloudTitle, cloudVideos);
             }
             default -> load(request, label(tab), defaultQuery(), "", Feed.SEARCH);
         }
@@ -881,18 +883,21 @@ final class TubeBrowser {
     private void load(int request, String title, String keywords, String owner, Feed feed) {
         beginLoad();
         String region = tab == Tab.DISCOVER || tab == Tab.HOME || tab == Tab.POPULAR ? library.region() : "";
-        catalog.load(keywords, owner, feed, region, result -> {
-            if (request != revision) return;
-            if (feed == Feed.POPULAR && (result == null || result.isEmpty())) {
-                if (tab != Tab.HOME) load(request, title, activity.getString(R.string.yt_trend_query), "", Feed.SEARCH);
-            } else if (result == null) {
-                retry();
-            } else {
-                if (related != null) result.removeIf(v -> v.id().equals(related.id()));
-                if (!result.isEmpty()) section(title, result);
-                else message(R.string.yt_empty);
-            }
+        TubeFeedPager pager = new TubeFeedPager(catalog, new TubeCatalog.Query(keywords, owner, feed, region),
+                related == null ? "" : related.id(), () -> request == revision);
+        pager.next(success -> {
             endLoad();
+            if (feed == Feed.POPULAR && (!success || pager.items.isEmpty())) {
+                if (tab != Tab.HOME) load(request, title, activity.getString(R.string.yt_trend_query), "", Feed.SEARCH);
+            } else if (!success) {
+                retry();
+            } else if (pager.items.isEmpty()) {
+                message(tab == Tab.AUTHOR ? R.string.yt_no_uploads : R.string.yt_empty);
+            } else if (full && tab != Tab.HOME) {
+                grid(title, pager.items, pager);
+            } else {
+                row(title, pager.items, pager);
+            }
             resolveFocus();
         });
     }
@@ -1004,13 +1009,24 @@ final class TubeBrowser {
         if (scrollY > 0) restoreScroll(target, scrollY);
     }
 
+    private void revealRow(View target, int margin, boolean immediate) {
+        // 标题和首行是 body 下的相邻视图，按实际布局计算标题在行内的相对位置。
+        View heading = rowHeadings.get(target);
+        int top = -margin;
+        if (heading != null) {
+            int headingTop = heading.getTop() == body.getPaddingTop() ? 0 : heading.getTop();
+            top = headingTop - target.getTop();
+        }
+        target.requestRectangleOnScreen(new android.graphics.Rect(
+                0, top, target.getWidth(), target.getHeight() + margin), immediate);
+    }
+
     private void restoreScroll(View target, int scrollY) {
         int version = interaction;
         Runnable restore = () -> {
             if (!visibleAt(version) || !target.hasFocus()) return;
             contentScroll.scrollTo(0, scrollY);
-            target.requestRectangleOnScreen(new android.graphics.Rect(
-                    0, 0, target.getWidth(), target.getHeight()), true);
+            revealRow(target, 0, true);
         };
         if (target.isLaidOut()) {
             restore.run();
@@ -1023,12 +1039,6 @@ final class TubeBrowser {
                 }
             });
         }
-    }
-
-    /** 全屏单列表页自动铺满 4 列多行网格，首页/快捷预览保持横向单行分栏。 */
-    private void section(String title, List<Video> items) {
-        if (full && tab != Tab.HOME) grid(title, items);
-        else row(title, items);
     }
 
     /** 构造单张 16:9 视频卡片（封面、进度条、时长/直播徽章、2 行标题与作者）。 */
@@ -1108,89 +1118,90 @@ final class TubeBrowser {
         name.setTextColor(focused ? Color.WHITE : 0xd0e2e8f5);
     }
 
-    private final class UploadGrid {
-        final int request;
-        final String owner, name;
-        final List<Video> items = new ArrayList<>();
-        final java.util.Set<String> ids = new java.util.HashSet<>();
-        final int[] column = {0};
-        TubeCatalog.Cursor cursor;
-        TextView counter;
+    /** Keep lightweight focus targets for navigation, and bind cards only around the viewport. */
+    private final class VideoGrid {
+        final String title;
+        final List<Video> items;
+        final TubeFeedPager pager;
+        final int[] column;
+        final TextView counter;
         Button retryPage;
-        boolean busy;
         int selected, center = -1;
-        int emptyPages;
 
-        UploadGrid(int request,String owner,String name) {
-            this.request=request;
-            this.owner=owner;
-            this.name=name;
+        VideoGrid(String title, List<Video> items, TubeFeedPager pager) {
+            this.title = title;
+            this.items = items;
+            this.pager = pager;
+            column = new int[]{Math.max(0, focus.indexFor(title, items)) % 4};
+            counter = gridHeading(title, items.size());
+        }
+
+        void append(int before) {
+            int last = rows.size() - 1;
+            if (before % 4 != 0 && items.size() > before && last <= center + 4) redraw.get(last).run();
+            gridRows(title, items, counter, column, ((before + 3) / 4) * 4);
+            updateCounter();
+            near(Math.max(0, center));
+        }
+
+        void updateCounter() {
+            counter.setText((selected + 1) + " / " + items.size() + (pager != null && pager.hasMore() ? "+" : ""));
+        }
+
+        void refreshVisible() {
+            for (int i = Math.max(0, center - 3); i <= center + 4 && i < rows.size(); i++) {
+                redraw.get(i).run();
+            }
+        }
+
+        void onScroll(int y) {
+            // Use actual bounds so header heights and font scaling cannot accumulate position errors.
+            int low = 0, high = rows.size() - 1;
+            if (high < 0 || !rows.get(high).isLaidOut()) return;
+            while (low < high) {
+                int mid = (low + high) >>> 1;
+                if (rows.get(mid).getBottom() <= y) low = mid + 1;
+                else high = mid;
+            }
+            if (!body.hasFocus() || Math.abs(low - center) > 3) near(low);
         }
 
         void near(int row) {
-            if (request != revision) return;
             if (center != row) {
-                for (int i=Math.max(0,center-3); i<=center+4 && i<rows.size(); i++) {
-                    if (i<row-3 || i>row+4) ((LinearLayout)rows.get(i)).removeAllViews();
+                for (int i = Math.max(0, center - 3); i <= center + 4 && i < rows.size(); i++) {
+                    if (i < row - 3 || i > row + 4) ((LinearLayout) rows.get(i)).removeAllViews();
                 }
-                center=row;
+                center = row;
             }
-            for (int i=Math.max(0,row-3); i<=row+4 && i<rows.size(); i++)
-                if (((LinearLayout)rows.get(i)).getChildCount()==0) redraw.get(i).run();
-            if (row >= rows.size()-3 && cursor != null && retryPage == null) next();
+            for (int i = Math.max(0, row - 3); i <= row + 4 && i < rows.size(); i++) {
+                if (((LinearLayout) rows.get(i)).getChildCount() == 0) redraw.get(i).run();
+            }
+            if (row >= rows.size() - 3 && retryPage == null) next();
         }
 
         void next() {
-            if (busy || request != revision) return;
-            busy=true;
+            if (pager == null || !pager.ready()) return;
             if (retryPage != null) {
-                if (retryPage.hasFocus()) rows.get(rows.size()-1).requestFocus();
+                if (retryPage.hasFocus()) rows.get(rows.size() - 1).requestFocus();
                 body.removeView(retryPage);
-                retryPage=null;
+                retryPage = null;
             }
+            int before = items.size();
             beginLoad();
-            catalog.uploads(owner,name,cursor,page -> {
-                if (request != revision) return;
+            pager.next(success -> {
                 endLoad();
-                if (page == null) {
-                    if (items.isEmpty()) retry();
-                    else {
-                        retryPage=style.capsuleButton(activity.getString(R.string.yt_next_error),this::next);
-                        retryPage.setOnKeyListener((v,k,e)-> e.getAction()==KeyEvent.ACTION_DOWN
-                                && k==KeyEvent.KEYCODE_DPAD_UP && rows.get(rows.size()-1).requestFocus());
-                        body.addView(retryPage);
-                    }
+                if (success) {
+                    append(before);
                 } else {
-                    cursor=page.cursor();
-                    int before=items.size();
-                    for (Video item : page.videos()) if (ids.add(item.id())) items.add(item);
-                    if (items.size()>before) {
-                        emptyPages=0;
-                        if (before==0) {
-                            counter=gridHeading(name,items.size());
-                            contentScroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->{
-                                if (request!=revision || rows.isEmpty()) return;
-                                int first=Math.min(rows.size()-1,Math.max(0,y/(compactBodyHeight()+dp(8))));
-                                if (!body.hasFocus() || Math.abs(first-center)>3) near(first);
-                            });
-                        }
-                        if (before%4!=0) redraw.get(rows.size()-1).run();
-                        gridRows(name,items,counter,column,((before+3)/4)*4);
-                        counter.setText((selected+1)+" / "+items.size()+(cursor==null?"":"+"));
-                        near(Math.max(0,center));
-                    } else {
-                        // Do not loop indefinitely if a server repeats the same continuation.
-                        if (++emptyPages>=3) cursor=null;
-                        if (items.isEmpty() && cursor==null) message(R.string.yt_no_uploads);
-                    }
+                    retryPage = style.capsuleButton(activity.getString(R.string.yt_next_error), this::next);
+                    retryPage.setOnKeyListener((v, k, e) -> e.getAction() == KeyEvent.ACTION_DOWN
+                            && k == KeyEvent.KEYCODE_DPAD_UP && rows.get(rows.size() - 1).requestFocus());
+                    body.addView(retryPage);
                 }
-                busy=false;
-                if (page!=null && cursor!=null && (emptyPages>0 || rows.size()<=Math.max(0,center)+3)) next();
                 resolveFocus();
             });
         }
     }
-
 
     private TextView gridHeading(String title, int size) {
         LinearLayout header = box(false);
@@ -1207,8 +1218,15 @@ final class TubeBrowser {
     }
 
     private void grid(String title, List<Video> items) {
-        int[] column = {Math.max(0,focus.indexFor(title,items)) % 4};
-        gridRows(title,items,gridHeading(title,items.size()),column,0);
+        grid(title, items, null);
+    }
+
+    private void grid(String title, List<Video> items, TubeFeedPager pager) {
+        videoGrid = new VideoGrid(title, items, pager);
+        videoGrid.append(0);
+        contentScroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
+            if (videoGrid != null) videoGrid.onScroll(y);
+        });
     }
 
     private void gridRows(String title,List<Video> items,TextView counter,int[] sharedCol,int first) {
@@ -1223,6 +1241,7 @@ final class TubeBrowser {
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
             if (start > 0) rowLp.topMargin = dp(8);
             body.addView(cards, rowLp);
+            if (base == 0) rowHeadings.put(cards, (View) counter.getParent());
             rows.add(cards);
             if (restoreIndex >= base && restoreIndex < base + 4) focus.registerRow(cards);
 
@@ -1243,8 +1262,8 @@ final class TubeBrowser {
                     cards.setContentDescription(items.get(global).title());
                     if (focusedRow) {
                         focus.video(cards, title, items.get(global), global, rowIndex, base);
-                        if (uploads!=null) uploads.selected=global;
-                        counter.setText((global + 1) + " / " + items.size()+(uploads!=null && uploads.cursor!=null?"+":""));
+                        videoGrid.selected = global;
+                        videoGrid.updateCounter();
                         counter.setTextColor(TvStyle.TEXT);
                     }
                     for (int i = 0; i < cards.getChildCount(); i++) {
@@ -1280,7 +1299,7 @@ final class TubeBrowser {
                     if (k == KeyEvent.KEYCODE_DPAD_DOWN) {
                         sharedCol[0] = col;
                         if (rowIndex + 1 < rows.size()) return rows.get(rowIndex + 1).requestFocus();
-                        if (uploads!=null && uploads.retryPage!=null) return uploads.retryPage.requestFocus();
+                        if (videoGrid.retryPage != null) return videoGrid.retryPage.requestFocus();
                         return true;
                     }
                     return false;
@@ -1289,14 +1308,12 @@ final class TubeBrowser {
 
             GridRow gridRow = new GridRow();
             redraw.add(gridRow::draw);
-            if (uploads==null) gridRow.draw();
-            else cards.setMinimumHeight(compactBodyHeight());
+            cards.setMinimumHeight(compactBodyHeight());
             cards.setOnFocusChangeListener((v, focus) -> {
                 if (focus) {
-                    if (uploads!=null) uploads.near(rowIndex);
+                    videoGrid.near(rowIndex);
                     gridRow.col = Math.min(sharedCol[0], gridRow.count() - 1);
-                    cards.requestRectangleOnScreen(new android.graphics.Rect(
-                            0, -dp(24), cards.getWidth(), cards.getHeight() + dp(24)), false);
+                    revealRow(cards, dp(24), false);
                 }
                 gridRow.highlight();
             });
@@ -1307,6 +1324,10 @@ final class TubeBrowser {
     }
 
     private void row(String title, List<Video> items) {
+        row(title, items, null);
+    }
+
+    private void row(String title, List<Video> items, TubeFeedPager pager) {
         TextView counter = null;
         if (full) {
             LinearLayout header = box(false);
@@ -1325,6 +1346,7 @@ final class TubeBrowser {
         cards.setFocusable(true);
         cards.setDescendantFocusability(LinearLayout.FOCUS_BLOCK_DESCENDANTS);
         body.addView(cards, new LinearLayout.LayoutParams(-1, -2));
+        if (counter != null) rowHeadings.put(cards, (View) counter.getParent());
         rows.add(cards);
 
         int restoreIndex = focus.indexFor(title, items);
@@ -1332,6 +1354,16 @@ final class TubeBrowser {
         class Belt {
             int index = Math.max(0, restoreIndex);
             int offset = focus.offsetFor(restoreIndex, items.size());
+
+            void prefetch() {
+                if (pager == null || !pager.ready() || index < items.size() - 4) return;
+                int before = items.size();
+                pager.next(success -> {
+                    if (!success) return; // Another right press retries from the same cursor.
+                    if (before < offset + 4 && items.size() > before) draw();
+                    else highlight();
+                });
+            }
 
             void draw() {
                 cards.removeAllViews();
@@ -1346,7 +1378,7 @@ final class TubeBrowser {
                 boolean rowFocused = cards.hasFocus();
                 if (rowFocused) focus.video(cards, title, items.get(index), index, rowIndex, offset);
                 if (positionCounter != null) {
-                    positionCounter.setText((index + 1) + " / " + items.size());
+                    positionCounter.setText((index + 1) + " / " + items.size() + (pager != null && pager.hasMore() ? "+" : ""));
                     positionCounter.setTextColor(rowFocused ? TvStyle.TEXT : TvStyle.MUTED);
                 }
                 for (int i = 0; i < cards.getChildCount(); i++) {
@@ -1364,6 +1396,7 @@ final class TubeBrowser {
                     int old = offset;
                     offset = Math.max(index - 3, Math.min(offset, index));
                     if (offset != old) draw(); else highlight();
+                    if (k == KeyEvent.KEYCODE_DPAD_RIGHT) prefetch();
                     return true;
                 }
                 if (tab == Tab.HOME && (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN))
@@ -1388,7 +1421,11 @@ final class TubeBrowser {
         Belt belt = new Belt();
         redraw.add(belt::draw);
         belt.draw();
-        cards.setOnFocusChangeListener((v, focused) -> belt.highlight());
+        cards.setOnFocusChangeListener((v, focused) -> {
+            if (focused && positionCounter != null) revealRow(v, 0, false);
+            belt.highlight();
+            if (focused) belt.prefetch();
+        });
         cards.setOnKeyListener((v, k, e) -> e.getAction() == KeyEvent.ACTION_DOWN && belt.move(k));
         cards.setOnClickListener(v -> actions.fromRow(items, belt.index));
         cards.setOnLongClickListener(v -> { actions.more(items.get(belt.index)); return true; });

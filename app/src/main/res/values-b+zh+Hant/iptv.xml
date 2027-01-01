@@ -56,7 +56,6 @@
     <string name="ip_preparing">正在準備安全配對…</string>
     <string name="ip_remote">使用遙控器輸入</string>
     <string name="ip_recent">最近觀看</string>
-    <string name="ip_groups">頻道群組</string>
     <string name="ip_browse">瀏覽</string>
     <string name="ip_search">搜尋所有頻道、台號或群組</string>
     <string name="ip_empty">這個群組暫無頻道</string>

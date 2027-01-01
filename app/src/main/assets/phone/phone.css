@@ -166,7 +166,7 @@ body.busy .toast {pointer-events:auto}
 }
 .otv-logo {
   display:block;position:relative;flex:none;width:28px;height:28px;
-  background:url('/icon.png') center/contain no-repeat;
+  background:url('/logo.png') center/contain no-repeat;
 }
 .otv-loading.centered .otv-logo {width:54px;height:54px}
 .otv-logo::before,.otv-logo i,.otv-logo::after {

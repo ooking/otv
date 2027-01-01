@@ -19,9 +19,9 @@
 
 ## 加载提示
 
-电视端使用 `OtvLoading.centered`、`inline` 或 `player`，分别适用于页面、行内提示和播放浮层。调用 `setMessage` 更新提示，传入空文本可以只显示图标。播放浮层可用 `setTitle` 单独展示视频名。系统启动预览使用静态 `tv_icon`，应用接管后在图标的橙色屏幕内绘制动画。隐藏或移除组件时停止动画。
+电视端使用 `OtvLoading.centered`、`inline` 或 `player`，分别适用于页面、行内提示和播放浮层。调用 `setMessage` 更新提示，传入空文本可以只显示图标。播放浮层可用 `setTitle` 单独展示视频名。启动预览和应用内共用透明 `otv_logo`，侧边栏和不超过 36dp 的加载图标使用 `otv_logo_small`。启动页保留柔光，应用接管后在电视机屏幕内绘制呼吸光和三点动画。正式版为橙色，Debug 版为蓝色。隐藏或移除组件时停止动画。
 
-手机管理页使用 `otvLoading(message, centered)`，通过 `/icon.png` 复用同一资源。普通异步操作通过 `task` 传入进度文案，完成后由成功或错误提示替换。节目时长、播放进度和检测完成量继续使用进度条。
+手机管理页使用 `otvLoading(message, centered)`，通过 `/logo.png` 复用透明 Logo。桌面和浏览器图标继续使用带底板的 `tv_icon`（`/icon.png`）。普通异步操作通过 `task` 传入进度文案，完成后由成功或错误提示替换。节目时长、播放进度和检测完成量继续使用进度条。
 
 ## 启动与首帧
 

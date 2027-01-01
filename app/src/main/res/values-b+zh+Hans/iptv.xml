@@ -56,7 +56,6 @@
     <string name="ip_preparing">正在准备安全配对…</string>
     <string name="ip_remote">使用遥控器输入</string>
     <string name="ip_recent">最近观看</string>
-    <string name="ip_groups">频道分组</string>
     <string name="ip_browse">浏览</string>
     <string name="ip_search">搜索全部频道、台号或分组</string>
     <string name="ip_empty">此分组暂无频道</string>

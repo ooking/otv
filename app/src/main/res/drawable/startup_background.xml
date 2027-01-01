@@ -1,5 +1,5 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@drawable/startup_gradient" />
     <item android:width="80dp" android:height="80dp" android:gravity="center"
-        android:drawable="@drawable/tv_icon" />
+        android:drawable="@drawable/otv_logo" />
 </layer-list>

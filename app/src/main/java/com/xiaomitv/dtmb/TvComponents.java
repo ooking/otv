@@ -383,7 +383,7 @@ final class TvComponents {
                 if (opt.loading()) {
                     LinearLayout.LayoutParams logo = new LinearLayout.LayoutParams(style.dp(26), style.dp(26));
                     logo.setMarginEnd(style.dp(10));
-                    row.addView(new OtvLoading.Logo(activity), logo);
+                    row.addView(new OtvLoading.Logo(activity, 26), logo);
                 }
                 LinearLayout labels = new LinearLayout(activity);
                 labels.setOrientation(LinearLayout.VERTICAL);

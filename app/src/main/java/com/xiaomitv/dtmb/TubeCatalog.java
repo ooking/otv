@@ -45,7 +45,7 @@ final class TubeCatalog {
     // Preview requests should never delay an explicit search or opening a channel.
     private final ThreadPoolExecutor previews=pool(2,8);
     private final LruCache<String,Preview> recent=new LruCache<>(24);
-    private record Preview(long time,Uploads uploads) {}
+    private record Preview(long time,VideoPage uploads) {}
     // Reuse the HTTP/2 pool for adjacent rows. Keep the lifetime below the bridge idle timeout.
     private static final class Session {
         final okhttp3.Dispatcher dispatcher=new okhttp3.Dispatcher();
@@ -139,75 +139,71 @@ final class TubeCatalog {
     enum Feed { SEARCH, LIVE, POPULAR }
 
     void load(String query,String owner,Feed feed,Consumer<List<Video>> done) {
-        load(query,owner,feed,"",done);
+        page(new Query(query,owner,feed,""),null,result -> {
+            if(result==null) done.accept(null);
+            else done.accept(new ArrayList<>(result.videos().subList(0,Math.min(32,result.videos().size()))));
+        });
     }
 
-    void load(String query,String owner,Feed feed,String region,Consumer<List<Video>> done) {
-        Runnable task=()->{
-            List<Video> found=null;
-            try {
-                found=fetch(client->TubeNetwork.extract(client,()->{
-                    ListExtractor<? extends InfoItem> extractor;
-                    if(TubeLibrary.AUTHOR.matcher(owner).matches())
-                        extractor=ServiceList.YouTube.getChannelTabExtractorFromId(owner,ChannelTabs.VIDEOS);
-                    else if(feed!=Feed.SEARCH) {
-                        String id=feed==Feed.LIVE?YoutubeLiveLinkHandlerFactory.KIOSK_ID:YoutubeTrendingExtractor.KIOSK_ID;
-                        extractor=(KioskExtractor<?>)ServiceList.YouTube.getKioskList().getExtractorById(id,null);
-                    }else extractor=ServiceList.YouTube.getSearchExtractor(query);
-                    if(!region.isEmpty())extractor.forceContentCountry(new ContentCountry(region));
-                    extractor.fetchPage();
-                    return videos(extractor.getInitialPage().getItems(),owner,feed==Feed.LIVE);
-                }));
-            }catch(IOException | LinkageError ignored){ }
-            List<Video> result=found;
-            main.post(()->{if(!closed)done.accept(result);});
-        };
-        try { pages.execute(task); }
-        catch(java.util.concurrent.RejectedExecutionException busy){done.accept(null);}
+    record Query(String keywords, String owner, Feed feed, String region) {
+        ListExtractor<? extends InfoItem> extractor() throws Exception {
+            ListExtractor<? extends InfoItem> source;
+            if (TubeLibrary.AUTHOR.matcher(owner).matches()) {
+                source = ServiceList.YouTube.getChannelTabExtractorFromId(owner, ChannelTabs.VIDEOS);
+            } else if (feed == Feed.SEARCH) {
+                source = ServiceList.YouTube.getSearchExtractor(keywords);
+            } else {
+                String id = feed == Feed.LIVE ? YoutubeLiveLinkHandlerFactory.KIOSK_ID : YoutubeTrendingExtractor.KIOSK_ID;
+                source = (KioskExtractor<?>) ServiceList.YouTube.getKioskList().getExtractorById(id, null);
+            }
+            if (!region.isEmpty()) source.forceContentCountry(new ContentCountry(region));
+            source.fetchPage();
+            return source;
+        }
     }
 
     record Cursor(ListExtractor<? extends InfoItem> extractor, Page next) {}
-    record Uploads(List<Video> videos, Cursor cursor) {}
+    record VideoPage(List<Video> videos, Cursor cursor) {}
 
-    void preview(String owner,String name,Consumer<Uploads> done){
+    void preview(String owner,String name,Consumer<VideoPage> done){
         Preview hit=recent.get(owner);
         if(hit!=null && SystemClock.elapsedRealtime()-hit.time()<5*60_000L){
             done.accept(hit.uploads());
             return;
         }
-        uploads(owner,name,null,previews,page->{
+        page(new Query(name,owner,Feed.SEARCH,""),null,previews,page->{
             if(page==null){done.accept(null);return;}
             // Retain only four cards, never the extractor and its raw channel response.
-            Uploads cards=new Uploads(new ArrayList<>(page.videos().subList(0,Math.min(4,page.videos().size()))),null);
+            VideoPage cards=new VideoPage(new ArrayList<>(page.videos().subList(0,Math.min(4,page.videos().size()))),null);
             recent.put(owner,new Preview(SystemClock.elapsedRealtime(),cards));
             done.accept(cards);
         });
     }
 
-    void uploads(String owner,String name,Cursor cursor,Consumer<Uploads> done){
-        uploads(owner,name,cursor,pages,done);
+    void page(Query query, Cursor cursor, Consumer<VideoPage> done) {
+        page(query, cursor, pages, done);
     }
 
-    private void uploads(String owner,String name,Cursor cursor,ThreadPoolExecutor executor,Consumer<Uploads> done){
+    private void page(Query query, Cursor cursor, ThreadPoolExecutor executor, Consumer<VideoPage> done) {
         Runnable task=()->{
-            Uploads result=null;
+            VideoPage result=null;
             try {
                 result=fetch(client->TubeNetwork.extract(client,()->{
                     ListExtractor<? extends InfoItem> extractor;
                     ListExtractor.InfoItemsPage<? extends InfoItem> page;
                     if(cursor==null){
-                        extractor=ServiceList.YouTube.getChannelTabExtractorFromId(owner,ChannelTabs.VIDEOS);
-                        extractor.fetchPage();
+                        extractor=query.extractor();
                         page=extractor.getInitialPage();
                     }else{
                         extractor=cursor.extractor();
                         page=extractor.getPage(cursor.next());
                     }
-                    return new Uploads(videos(page.getItems(),owner,false,name,Integer.MAX_VALUE),
+                    String fallback = query.owner().isEmpty() ? "YouTube" : query.keywords();
+                    return new VideoPage(videos(page.getItems(), query.owner(), query.feed()==Feed.LIVE, fallback, Integer.MAX_VALUE),
                             page.hasNextPage()?new Cursor(extractor,page.getNextPage()):null);
                 }));
             }catch(IOException | LinkageError ignored){ }
-            Uploads ready=result;
+            VideoPage ready=result;
             main.post(()->{if(!closed)done.accept(ready);});
         };
         try {executor.execute(task);}

@@ -867,7 +867,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
 
     @Override
     public void filter() {
-        browser.groups(channels);
+        browser.groups();
     }
 
     @Override public void browse() {

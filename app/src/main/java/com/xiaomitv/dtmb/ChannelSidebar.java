@@ -101,7 +101,7 @@ final class ChannelSidebar {
         view.addView(controlsRow, controlsParams);
 
         ImageView appLogo = new ImageView(context);
-        appLogo.setImageResource(R.drawable.tv_icon);
+        appLogo.setImageResource(R.drawable.otv_logo_small);
         appLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         appLogo.setFocusable(false);
         appLogo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

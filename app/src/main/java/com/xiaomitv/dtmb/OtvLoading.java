@@ -4,6 +4,8 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.animation.LinearInterpolator;
@@ -37,7 +39,7 @@ final class OtvLoading extends LinearLayout {
         setGravity(inline ? Gravity.START | Gravity.CENTER_VERTICAL : Gravity.CENTER);
         setBaselineAligned(false);
         int size = style.dp(sizeDp);
-        addView(new Logo(context), new LayoutParams(size, size));
+        addView(new Logo(context, sizeDp), new LayoutParams(size, size));
 
         int gap = style.dp(inline ? 8 : 10);
         if (inline) {
@@ -73,14 +75,15 @@ final class OtvLoading extends LinearLayout {
         message.setPadding(0, visible ? title.getPaddingTop() / 2 : title.getPaddingTop(), 0, 0);
     }
 
-    /** Draw only inside the amber screen of tv_icon. Coordinates are fractions of the square asset. */
+    /** Draw only inside the screen of the transparent logo. Coordinates are fractions of the square asset. */
     static final class Logo extends ImageView {
         private final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint glow = new Paint();
         private final ValueAnimator pulse = ValueAnimator.ofFloat(0f, 1f);
 
-        Logo(Context context) {
+        Logo(Context context, int sizeDp) {
             super(context);
-            setImageResource(R.drawable.tv_icon);
+            setImageResource(sizeDp <= 36 ? R.drawable.otv_logo_small : R.drawable.otv_logo);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             dot.setColor(0xfffff9e7);
             pulse.setDuration(1350);
@@ -103,11 +106,23 @@ final class OtvLoading extends LinearLayout {
             super.onDetachedFromWindow();
         }
 
+        @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+            super.onSizeChanged(w, h, oldW, oldH);
+            if (w > 0 && h > 0) {
+                glow.setShader(new RadialGradient(w * 0.5f, h * 0.56f, Math.min(w, h) * 0.2f,
+                        0xffffffff, 0x00ffffff, Shader.TileMode.CLAMP));
+            }
+        }
+
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             float size = getWidth();
             float phase = pulse.getAnimatedFraction();
             boolean running = pulse.isRunning();
+            if (running) {
+                glow.setAlpha(Math.round(16f * (1f - (float) Math.cos(phase * Math.PI * 2))));
+                canvas.drawPaint(glow);
+            }
             for (int i = 0; i < 3; i++) {
                 float wave = running
                         ? Math.max(0f, 1f - Math.abs(phase - (0.3f + i * 0.2f)) / 0.3f)
