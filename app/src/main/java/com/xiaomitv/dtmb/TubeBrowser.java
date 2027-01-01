@@ -62,6 +62,9 @@ final class TubeBrowser {
         CLOUD(R.string.yt_playlists),
         CONTINUE(R.string.yt_continue),
         DISCOVER(R.string.yt_discover),
+        LATER(R.string.yt_later),
+        SAVED(R.string.yt_saved),
+        HISTORY(R.string.yt_history),
         RELATED(R.string.yt_related),
         AUTHOR(R.string.yt_author);
 
@@ -69,7 +72,44 @@ final class TubeBrowser {
         Tab(int label) { this.label = label; }
     }
 
-    private static final Tab[] QUICK = {Tab.CONTINUE, Tab.UPDATES, Tab.DISCOVER, Tab.SEARCH, Tab.HOME};
+    // Session data must not retain a browser, a view or a pending UI callback.
+    static final class QuickSession {
+        private Tab last;
+        private final EnumMap<Tab, Position> positions = new EnumMap<>(Tab.class);
+        private record Cached(Object source, TubeRowPager pager, long expires) {}
+        private final EnumMap<Tab, Cached> feeds = new EnumMap<>(Tab.class);
+
+        void clearFeeds() {
+            expiry.removeCallbacksAndMessages(null);
+            feeds.clear();
+        }
+
+        private TubeRowPager cached(Tab tab, Object source) {
+            Cached entry = feeds.get(tab);
+            if (entry == null) return null;
+            if (android.os.SystemClock.elapsedRealtime() < entry.expires && entry.source.equals(source)
+                    && (!entry.pager.hasMore() || entry.pager.ready())) return entry.pager;
+            expiry.removeCallbacksAndMessages(entry);
+            feeds.remove(tab);
+            return null;
+        }
+
+        private void remember(Tab tab, Object source, TubeRowPager pager) {
+            Cached entry = new Cached(source, pager, android.os.SystemClock.elapsedRealtime() + 90_000);
+            Cached previous = feeds.put(tab, entry);
+            if (previous != null) expiry.removeCallbacksAndMessages(previous);
+            expiry.postAtTime(() -> feeds.remove(tab, entry), entry, android.os.SystemClock.uptimeMillis() + 90_000);
+        }
+
+        private final android.os.Handler expiry = new android.os.Handler(android.os.Looper.getMainLooper());
+    }
+
+    private final QuickSession quick;
+    private final List<Tab> categories = new ArrayList<>();
+    private List<TubeSync.Channel> following = Collections.emptyList();
+    private Button quickHome;
+    private TextView quickCounter;
+    private HorizontalScrollView categoryStrip;
     private static final Tab[] RELATED_TABS = {Tab.RELATED, Tab.AUTHOR, Tab.LIBRARY};
 
     private final Activity activity;
@@ -118,7 +158,8 @@ final class TubeBrowser {
     private final List<Runnable> redraw = new ArrayList<>();
 
     TubeBrowser(Activity activity, TvStyle style, TubeLibrary library, TubeCatalog catalog,
-                Actions actions, Video related) {
+                Actions actions, Video related, QuickSession quick) {
+        this.quick = quick;
         this.activity = activity;
         this.style = style;
         this.library = library;
@@ -152,7 +193,7 @@ final class TubeBrowser {
 
     // 与紧凑面板共用尺寸，字幕避开按钮、卡片和底部安全区。
     int compactHeight() {
-        return dp(42) + compactBodyHeight() + dp(10);
+        return dp(42) + (isQuick() ? dp(32) : 0) + compactBodyHeight() + dp(10);
     }
 
     void mount(FrameLayout parent, boolean home) {
@@ -160,13 +201,62 @@ final class TubeBrowser {
         full = home;
         fullLayoutBuilt = false;
         backStack.clear();
-        show(related != null ? Tab.RELATED : home ? Tab.HOME :
-                continuing().isEmpty() ? Tab.DISCOVER : Tab.CONTINUE, null, true);
+        if (isQuick()) show(quick.last, quick.last == null ? null : quick.positions.get(quick.last), true);
+        else show(related != null ? Tab.RELATED : Tab.HOME, null, true);
         if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
             container.setTranslationY(dp(18));
             container.setAlpha(0f);
             container.animate().translationY(0f).alpha(1f).setDuration(180).start();
         }
+    }
+
+    private boolean isQuick() { return !full && related == null; }
+
+    private Tab availableCategory(Tab requested) {
+        categories.clear();
+        TubeSync sync = actions.snapshot();
+        following = TubeSync.following(sync == null ? Collections.emptyList() : sync.channels,
+                library.list(Shelf.FOLLOWING));
+        if (!continuing().isEmpty()) categories.add(Tab.CONTINUE);
+        if (!following.isEmpty()) categories.add(Tab.UPDATES);
+        categories.add(Tab.DISCOVER);
+        if (!library.list(Shelf.LATER).isEmpty()) categories.add(Tab.LATER);
+        if (!library.list(Shelf.SAVED).isEmpty()) categories.add(Tab.SAVED);
+        categories.add(Tab.POPULAR);
+        categories.add(Tab.LIVE);
+        if (!library.list(Shelf.HISTORY).isEmpty()) categories.add(Tab.HISTORY);
+        return categories.contains(requested) ? requested : categories.get(0);
+    }
+
+    // Handle the vertical axis even while a remote category has no focusable cards.
+    boolean quickKey(KeyEvent event) {
+        if (!isQuick() || !container.isShown()) return false;
+        int key = event.getKeyCode();
+        boolean tools = quickActive.hasFocus() || quickHome.hasFocus();
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        if (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            if (!tools) return body.isFocused();
+            if (down) (key == KeyEvent.KEYCODE_DPAD_LEFT ? quickActive : quickHome).requestFocus();
+            return true;
+        }
+        if (key != KeyEvent.KEYCODE_DPAD_UP && key != KeyEvent.KEYCODE_DPAD_DOWN)
+            return body.isFocused() && (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER);
+        if (!down || event.getRepeatCount() != 0) return true;
+        interaction++;
+        if (tools) {
+            if (key == KeyEvent.KEYCODE_DPAD_DOWN) {
+                body.requestFocus();
+                focusContent();
+            }
+            return true;
+        }
+        int next = categories.indexOf(tab) + (key == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1);
+        if (next < 0) focusNav();
+        else if (next < categories.size()) {
+            Tab destination = categories.get(next);
+            show(destination, quick.positions.get(destination), true);
+        }
+        return true;
     }
 
     void hide() {
@@ -180,6 +270,15 @@ final class TubeBrowser {
     void restore() {
         container.setVisibility(View.VISIBLE);
         if (navRail != null) navRail.refreshTheme();
+        if (isQuick() && (tab == Tab.HISTORY || tab == Tab.CONTINUE)) {
+            savedFocus = null;
+            show(tab, quick.positions.get(tab), true);
+            return;
+        }
+        if (isQuick()) {
+            if (availableCategory(tab) != tab) { reload(); return; }
+            renderCategories();
+        }
         if (videoGrid == null) {
             for (Runnable draw : redraw) draw.run();
         } else {
@@ -205,7 +304,7 @@ final class TubeBrowser {
     void navigating() {
         hideAccountLoading();
         interaction++;
-        if (!full || !body.isFocused()) focus.cancel();
+        if (related != null || !body.isFocused()) focus.cancel();
     }
 
     private void rememberPage() {
@@ -298,6 +397,9 @@ final class TubeBrowser {
         if (tab == Tab.CLOUD && likes && actions.snapshot() != null && cloudVideos != actions.snapshot().likes) {
             cloudVideos = actions.snapshot().likes;
             reload();
+        } else if (isQuick() && tab != Tab.UPDATES) {
+            availableCategory(tab);
+            renderCategories();
         } else if (tab == Tab.UPDATES && container.isShown()) {
             reload();
         }
@@ -312,7 +414,14 @@ final class TubeBrowser {
 
     // 手机端可能批量修改列表。电视端已知具体变动时，只更新受影响的页面。
     void refreshLocal(Shelf changed) {
+        if (isQuick()) {
+            if (availableCategory(tab) != tab) { reload(); return; }
+            renderCategories();
+        }
         boolean affected = switch (tab) {
+            case SAVED -> changed == null || changed == Shelf.SAVED;
+            case LATER -> changed == null || changed == Shelf.LATER;
+            case HISTORY -> changed == null || changed == Shelf.HISTORY;
             case CONTINUE, HOME -> changed == null || changed == Shelf.HISTORY;
             case UPDATES -> changed == null || changed == Shelf.FOLLOWING;
             case LIBRARY -> changed == null || changed == Shelf.QUEUE
@@ -473,7 +582,34 @@ final class TubeBrowser {
         controls.addView(brand);
 
         quickActive = null;
-        for (Tab item : related == null ? QUICK : RELATED_TABS) {
+        if (isQuick()) {
+            quickCounter = text("", 12, TvStyle.MUTED);
+            quickCounter.setPadding(dp(12), 0, 0, 0);
+            controls.addView(quickCounter);
+            TextView hint = text(activity.getString(R.string.yt_quick_hint), 12, TvStyle.MUTED);
+            hint.setGravity(Gravity.CENTER);
+            controls.addView(hint, new LinearLayout.LayoutParams(0, -2, 1));
+            quickActive = style.capsuleButton(label(Tab.SEARCH), this::search);
+            quickHome = style.capsuleButton(label(Tab.HOME) + " ›", this::home);
+            for (Button tool : new Button[]{quickActive, quickHome}) {
+                tool.setTextSize(13);
+                tool.setPadding(dp(12), 0, dp(12), 0);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(34));
+                lp.leftMargin = dp(8);
+                controls.addView(tool, lp);
+            }
+        } else {
+            addRelatedTabs(controls);
+        }
+        sheet.addView(controls, new LinearLayout.LayoutParams(-1, dp(42)));
+        if (isQuick()) addCategoryStrip(sheet);
+        body = box(true);
+        sheet.addView(body, new LinearLayout.LayoutParams(-1, compactBodyHeight()));
+        container.addView(sheet, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void addRelatedTabs(LinearLayout controls) {
+        for (Tab item : RELATED_TABS) {
             Button b = style.capsuleButton(label(item), () -> select(item));
             b.setTextSize(13);
             b.setPadding(dp(12), dp(5), dp(12), dp(5));
@@ -491,11 +627,34 @@ final class TubeBrowser {
                 return false;
             });
         }
-        sheet.addView(controls, new LinearLayout.LayoutParams(-1, dp(42)));
+    }
 
-        body = box(true);
-        sheet.addView(body, new LinearLayout.LayoutParams(-1, compactBodyHeight()));
-        container.addView(sheet, new FrameLayout.LayoutParams(-1, -1));
+    private void addCategoryStrip(LinearLayout sheet) {
+        categoryStrip = new HorizontalScrollView(activity);
+        categoryStrip.setFocusable(false);
+        categoryStrip.setHorizontalScrollBarEnabled(false);
+        categoryStrip.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        sheet.addView(categoryStrip, new LinearLayout.LayoutParams(-1, dp(32)));
+        renderCategories();
+    }
+
+    private void renderCategories() {
+        categoryStrip.removeAllViews();
+        LinearLayout labels = box(false);
+        labels.setGravity(Gravity.CENTER_VERTICAL);
+        categoryStrip.addView(labels, new FrameLayout.LayoutParams(-2, -1));
+        for (Tab category : categories) {
+            boolean selected = category == tab;
+            TextView label = text(label(category), 14, selected ? TvStyle.TEXT : TvStyle.MUTED);
+            label.setPadding(dp(12), dp(3), dp(12), dp(3));
+            labels.addView(label);
+            if (selected) {
+                label.setBackground(style.chipSurface());
+                HorizontalScrollView strip = categoryStrip;
+                label.post(() -> strip.scrollTo(Math.max(0, label.getLeft()
+                        - (strip.getWidth() - label.getWidth()) / 2), 0));
+            }
+        }
     }
 
     private String railKeyFor(Tab current) {
@@ -514,6 +673,12 @@ final class TubeBrowser {
         if (full && !televisionSuspended) {
             televisionSuspended = true;
             actions.fullscreen();
+        }
+        if (isQuick()) {
+            Tab available = availableCategory(next);
+            if (available != next) restore = quick.positions.get(available);
+            next = available;
+            quick.last = next;
         }
         int request = ++revision;
         interaction++;
@@ -541,7 +706,10 @@ final class TubeBrowser {
             if (!enter && !navRail.hasFocus()) navRail.focusActive();
         } else {
             buildCompactLayout();
-            if (quickActive != null) quickActive.requestFocus();
+            if (isQuick()) body.setFocusable(true);
+            if (isQuick() && enter) {
+                body.requestFocus();
+            } else if (quickActive != null) quickActive.requestFocus();
         }
 
         switch (tab) {
@@ -551,7 +719,13 @@ final class TubeBrowser {
                 if (videos.isEmpty()) message(R.string.yt_empty);
                 else row(label(Tab.CONTINUE), videos);
             }
-            case UPDATES -> subscriptionPage(request, restore);
+            case SAVED -> row(label(tab), library.list(Shelf.SAVED));
+            case LATER -> row(label(tab), library.list(Shelf.LATER));
+            case HISTORY -> row(label(tab), library.list(Shelf.HISTORY));
+            case UPDATES -> {
+                if (isQuick()) quickSubscriptions(request);
+                else subscriptionPage(request, restore);
+            }
             case HOME -> {
                 List<Video> videos = continuing();
                 if (!videos.isEmpty()) row(label(Tab.CONTINUE), videos);
@@ -880,26 +1054,75 @@ final class TubeBrowser {
         }
     }
 
-    private void load(int request, String title, String keywords, String owner, Feed feed) {
+    private void quickSubscriptions(int request) {
+        TubeQuickSubscriptions cached = (TubeQuickSubscriptions) quick.cached(tab, following);
+        if (cached != null) {
+            row(label(tab), cached.items, cached);
+            return;
+        }
+        loadSubscriptions(request, new TubeQuickSubscriptions(catalog, following));
+    }
+
+    private void loadSubscriptions(int request, TubeQuickSubscriptions pager) {
         beginLoad();
+        container.postDelayed(() -> {
+            if (request != revision) return;
+            pager.next(success -> {
+                if (request != revision) return;
+                endLoad();
+                if (!success) retry();
+                else if (!pager.items.isEmpty()) {
+                    quick.remember(tab, following, pager);
+                    row(label(tab), pager.items, pager);
+                } else if (pager.hasMore()) {
+                    contentAction(R.string.yt_page_next, () -> {
+                        body.removeView(focus.action());
+                        focus.reset(null, true);
+                        body.requestFocus();
+                        loadSubscriptions(request, pager);
+                    });
+                } else message(R.string.yt_no_uploads);
+                resolveFocus();
+            });
+        }, 180);
+    }
+
+    private void load(int request, String title, String keywords, String owner, Feed feed) {
         String region = tab == Tab.DISCOVER || tab == Tab.HOME || tab == Tab.POPULAR ? library.region() : "";
-        TubeFeedPager pager = new TubeFeedPager(catalog, new TubeCatalog.Query(keywords, owner, feed, region),
-                related == null ? "" : related.id(), () -> request == revision);
-        pager.next(success -> {
-            endLoad();
-            if (feed == Feed.POPULAR && (!success || pager.items.isEmpty())) {
-                if (tab != Tab.HOME) load(request, title, activity.getString(R.string.yt_trend_query), "", Feed.SEARCH);
-            } else if (!success) {
-                retry();
-            } else if (pager.items.isEmpty()) {
-                message(tab == Tab.AUTHOR ? R.string.yt_no_uploads : R.string.yt_empty);
-            } else if (full && tab != Tab.HOME) {
-                grid(title, pager.items, pager);
-            } else {
-                row(title, pager.items, pager);
+        TubeCatalog.Query source = new TubeCatalog.Query(keywords, owner, feed, region);
+        if (isQuick()) {
+            TubeFeedPager cached = (TubeFeedPager) quick.cached(tab, source);
+            if (cached != null) {
+                row(title, cached.items, cached);
+                return;
             }
-            resolveFocus();
-        });
+        }
+        beginLoad();
+        // Cached pagers outlive the overlay. Guard their UI callbacks independently.
+        TubeFeedPager pager = new TubeFeedPager(catalog, source, related == null ? "" : related.id(),
+                isQuick() ? () -> true : () -> request == revision);
+        Runnable fetch = () -> {
+            if (request != revision) return;
+            pager.next(success -> {
+                if (request != revision) return;
+                endLoad();
+                if (feed == Feed.POPULAR && (!success || pager.items.isEmpty())) {
+                    if (tab != Tab.HOME) load(request, title, activity.getString(R.string.yt_trend_query), "", Feed.SEARCH);
+                } else if (!success) {
+                    retry();
+                } else if (pager.items.isEmpty()) {
+                    message(tab == Tab.AUTHOR ? R.string.yt_no_uploads : R.string.yt_empty);
+                } else if (full && tab != Tab.HOME) {
+                    grid(title, pager.items, pager);
+                } else {
+                    if (isQuick()) quick.remember(tab, source, pager);
+                    row(title, pager.items, pager);
+                }
+                resolveFocus();
+            });
+        };
+        if (isQuick()) container.postDelayed(fetch, 180);
+        else fetch.run();
     }
 
     private void retry() {
@@ -1060,6 +1283,20 @@ final class TubeBrowser {
         int seconds = library.position(v);
         String badge = v.live() ? label(Tab.LIVE) : v.duration();
         if (seconds > 0) badge = TubeControls.time(seconds) + (badge.isEmpty() ? "" : " / " + badge);
+        if (seconds > 0 && !v.duration().isEmpty()) {
+            int total = 0;
+            try {
+                for (String n : v.duration().split(":")) total = total * 60 + Integer.parseInt(n);
+            } catch (NumberFormatException ignored) { total = 0; }
+            if (total > 0) {
+                if (isQuick() && tab == Tab.CONTINUE && total > seconds)
+                    badge = activity.getString(R.string.yt_quick_remaining, TubeControls.time(total - seconds));
+                View progress = new View(activity);
+                progress.setBackgroundColor(0xffff2442);
+                int length = (int) ((cardWidth - dp(12)) * Math.min(1f, (float) seconds / total));
+                cover.addView(progress, new FrameLayout.LayoutParams(length, dp(3), Gravity.BOTTOM | Gravity.START));
+            }
+        }
         if (!badge.isEmpty()) {
             TextView stamp = text(badge, 11, Color.WHITE);
             stamp.setFontFeatureSettings("tnum");
@@ -1068,18 +1305,6 @@ final class TubeBrowser {
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
             lp.setMargins(0, 0, dp(7), dp(7));
             cover.addView(stamp, lp);
-        }
-        if (seconds > 0 && !v.duration().isEmpty()) {
-            int total = 0;
-            try {
-                for (String n : v.duration().split(":")) total = total * 60 + Integer.parseInt(n);
-            } catch (NumberFormatException ignored) { total = 0; }
-            if (total > 0) {
-                View progress = new View(activity);
-                progress.setBackgroundColor(0xffff2442);
-                int length = (int) ((cardWidth - dp(12)) * Math.min(1f, (float) seconds / total));
-                cover.addView(progress, new FrameLayout.LayoutParams(length, dp(3), Gravity.BOTTOM | Gravity.START));
-            }
         }
         tile.addView(cover, new LinearLayout.LayoutParams(-1, (cardWidth - dp(12)) * 9 / 16));
 
@@ -1327,7 +1552,7 @@ final class TubeBrowser {
         row(title, items, null);
     }
 
-    private void row(String title, List<Video> items, TubeFeedPager pager) {
+    private void row(String title, List<Video> items, TubeRowPager pager) {
         TextView counter = null;
         if (full) {
             LinearLayout header = box(false);
@@ -1340,7 +1565,7 @@ final class TubeBrowser {
             header.addView(counter);
             body.addView(header);
         }
-        TextView positionCounter = counter;
+        TextView positionCounter = isQuick() ? quickCounter : counter;
         int rowIndex = rows.size();
         LinearLayout cards = box(false);
         cards.setFocusable(true);
@@ -1358,8 +1583,9 @@ final class TubeBrowser {
             void prefetch() {
                 if (pager == null || !pager.ready() || index < items.size() - 4) return;
                 int before = items.size();
+                int request = revision;
                 pager.next(success -> {
-                    if (!success) return; // Another right press retries from the same cursor.
+                    if (request != revision || !success) return; // Another right press retries from the same cursor.
                     if (before < offset + 4 && items.size() > before) draw();
                     else highlight();
                 });
@@ -1376,7 +1602,10 @@ final class TubeBrowser {
             void highlight() {
                 cards.setContentDescription(items.get(index).title());
                 boolean rowFocused = cards.hasFocus();
-                if (rowFocused) focus.video(cards, title, items.get(index), index, rowIndex, offset);
+                if (rowFocused) {
+                    focus.video(cards, title, items.get(index), index, rowIndex, offset);
+                    if (isQuick()) quick.positions.put(tab, focus.save(null));
+                }
                 if (positionCounter != null) {
                     positionCounter.setText((index + 1) + " / " + items.size() + (pager != null && pager.hasMore() ? "+" : ""));
                     positionCounter.setTextColor(rowFocused ? TvStyle.TEXT : TvStyle.MUTED);
@@ -1388,7 +1617,7 @@ final class TubeBrowser {
 
             boolean move(int k) {
                 if (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    if (index == 0 && full && k == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    if (index == 0 && (full || isQuick()) && k == KeyEvent.KEYCODE_DPAD_LEFT) {
                         focusNav();
                         return true;
                     }
@@ -1411,7 +1640,7 @@ final class TubeBrowser {
                 }
                 if (k == KeyEvent.KEYCODE_DPAD_DOWN) {
                     if (rowIndex + 1 < rows.size()) return rows.get(rowIndex + 1).requestFocus();
-                    if (!full && related == null) home();
+
                     return true;
                 }
                 return false;
@@ -1422,9 +1651,9 @@ final class TubeBrowser {
         redraw.add(belt::draw);
         belt.draw();
         cards.setOnFocusChangeListener((v, focused) -> {
-            if (focused && positionCounter != null) revealRow(v, 0, false);
+            if (focused && full && positionCounter != null) revealRow(v, 0, false);
             belt.highlight();
-            if (focused) belt.prefetch();
+            if (focused && !(pager instanceof TubeQuickSubscriptions)) belt.prefetch();
         });
         cards.setOnKeyListener((v, k, e) -> e.getAction() == KeyEvent.ACTION_DOWN && belt.move(k));
         cards.setOnClickListener(v -> actions.fromRow(items, belt.index));

@@ -1,4 +1,6 @@
 <resources>
+    <string name="yt_quick_hint">↑↓ 分類　←→ 選片　長按確定 更多</string>
+    <string name="yt_quick_remaining">剩餘 %1$s</string>
     <string name="yt_link">按向下鍵開啟 YouTube 快速預覽</string>
     <string name="yt_home">首頁</string>
     <string name="yt_search">搜尋</string>
@@ -124,12 +126,9 @@
     <string name="yt_sub_secondary_unavailable">目前影片暫不支援次字幕</string>
     <string name="yt_sub_used_as_primary">目前為主字幕</string>
     <string name="yt_sub_used_as_secondary">目前為次字幕</string>
-    <string name="yt_sub_size">字幕大小</string>
-    <string name="yt_sub_position">字幕位置</string>
-    <string name="yt_sub_size_value">%1$d%%</string>
-    <string name="yt_sub_position_value">距底 %1$d%%</string>
-    <string name="yt_sub_size_hint">← → 或 ↑ ↓ 調整大小　·　確定 / 返回 完成</string>
-    <string name="yt_sub_position_hint">↑ 上移　·　↓ 下移　·　確定 / 返回 完成</string>
+    <string name="yt_sub_style">大小與位置</string>
+    <string name="yt_sub_style_value">%1$d%% · 距底 %2$d%%</string>
+    <string name="yt_sub_style_hint">↑ ↓ 上下移動　·　← → 調整大小　·　確定 / 返回 完成</string>
     <string name="yt_sub_preview_primary">主字幕大小與位置預覽</string>
     <string name="yt_sub_preview_secondary">Secondary subtitle preview</string>
 </resources>

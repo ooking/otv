@@ -75,7 +75,7 @@ final class TubePlayer {
     private OtvLoading loadingBox;
     private ExoPlayer player;
     private Video current;
-    private OkHttpDataSource.Factory dataSource;
+    private androidx.media3.datasource.DataSource.Factory dataSource;
     private OkHttpClient mediaClient;
     private List<MediaSource> sources=Collections.emptyList();
     private List<TubeDualSubtitles.Track> captionTracks=Collections.emptyList();
@@ -140,6 +140,16 @@ final class TubePlayer {
     }
 
     private void resolve(){
+        if (activity instanceof LocalTv && LocalTv.SAMPLE.equals(current.id())) {
+            releaseAttempt();
+            route = IptvNetwork.DIRECT;
+            routes = Collections.emptyList();
+            dataSource = () -> new androidx.media3.datasource.AssetDataSource(activity);
+            sources = Collections.singletonList(new DefaultMediaSourceFactory(dataSource)
+                    .createMediaSource(androidx.media3.common.MediaItem.fromUri("asset:///signal0.mp4")));
+            prepare();
+            return;
+        }
         routes=network.tubeRoutes();
         routeIndex=0;
         refreshed=false;
@@ -593,7 +603,8 @@ final class TubePlayer {
         int secToken=secondaryGeneration;
         secondaryTrackId=track.id();
         secondaryTrackLabel=track.label();
-        OkHttpClient fetchClient=mediaClient.newBuilder().callTimeout(15,TimeUnit.SECONDS).build();
+        // 预留足够时间给 TubeCaptionCache 内部退避重试（最多 4 次尝试）
+        OkHttpClient fetchClient=mediaClient.newBuilder().callTimeout(25,TimeUnit.SECONDS).build();
 
         secondaryPending=subtitleWorker.submit(()->{
             TubeWebVtt parsed=TubeWebVtt.EMPTY;
@@ -606,8 +617,12 @@ final class TubePlayer {
                 if(resp.isSuccessful() && TubeNetwork.allowed(resp.request().url())){
                     ResponseBody body=resp.body();
                     if(body!=null){
-                        parsed=TubeWebVtt.parse(body.string());
-                        ok=true;
+                        String text=body.string();
+                        String trimmed=text.startsWith("\uFEFF")?text.substring(1):text;
+                        if(trimmed.startsWith("WEBVTT")){
+                            parsed=TubeWebVtt.parse(text);
+                            ok=true;
+                        }
                     }
                 }
             }catch(IOException | RuntimeException ignored){ }

@@ -30,6 +30,7 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
     private record NetworkState(boolean enabled,long profile,long revision,String route){}
     private NetworkState lastNetwork;
     private TubeBrowser browser, related;
+    private final TubeBrowser.QuickSession quickSession = new TubeBrowser.QuickSession();
     private Video current;
     private long station=-1;
     private int position, duration;
@@ -77,7 +78,7 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         screen.hidePanels();
         screen.clearBanner();
         accounts().account.refreshIfNeeded();
-        browser=new TubeBrowser(activity,screen.style,library,catalog,this,null);
+        browser=new TubeBrowser(activity,screen.style,library,catalog,this,null,quickSession);
         browser.mount(screen.tubeOverlay,home);
     }
 
@@ -178,7 +179,7 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         strip.hide();
         if(!watching() || related!=null)return;
         screen.cancelBackConfirmation();
-        related=new TubeBrowser(activity,screen.style,library,catalog,this,current);
+        related=new TubeBrowser(activity,screen.style,library,catalog,this,current,null);
         related.mount(screen.tubeOverlay,false);
         player.subtitleClearance(related.compactHeight());
     }
@@ -247,6 +248,7 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         leave();
         if(accounts!=null)accounts.account.destroy();
         if(player!=null)player.destroy();
+        quickSession.clearFeeds();
         catalog.close();
     }
 
@@ -256,6 +258,13 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
 
     @Override public void state(Video v,boolean playing,int seconds,int length){
         if(v!=current)return;
+        if (activity instanceof LocalTv && LocalTv.SAMPLE.equals(v.id())) {
+            position=seconds;
+            duration=length;
+            strip.update(playing,seconds,length,false);
+            activity.tubeState(playing,station);
+            return;
+        }
         boolean first=playing && !recorded;
         if(first){
             recorded=true;
@@ -298,6 +307,10 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         if(v!=current)return;
         closeSettings();
         position=0;
+        if (activity instanceof LocalTv && LocalTv.SAMPLE.equals(v.id())) {
+            player.play();
+            return;
+        }
         library.position(v,0);
         activity.tubeState(false,-1);
         if(station!=-1){screen.status(str(R.string.yt_finished));return;}
@@ -387,6 +400,7 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
         if(next.equals(lastNetwork))return;
         lastNetwork=next;
         routeFailure=null;
+        quickSession.clearFeeds();
         catalog.networkChanged();
         if(accounts!=null)accounts.account.networkChanged();
         if(current!=null){
@@ -561,6 +575,7 @@ final class TubeController implements TubeBrowser.Actions,TubePlayer.Listener {
             return false;
         }
         if(browsing()){
+            if(related==null && browser!=null && browser.quickKey(e))return true;
             if(first && (KeyEvent.isGamepadButton(k) || k==KeyEvent.KEYCODE_DPAD_CENTER
                     || k==KeyEvent.KEYCODE_ENTER || k==KeyEvent.KEYCODE_NUMPAD_ENTER
                     || k==KeyEvent.KEYCODE_DPAD_LEFT || k==KeyEvent.KEYCODE_DPAD_RIGHT

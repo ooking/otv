@@ -123,22 +123,14 @@ final class TubeTracks {
                 }));
 
         choices.add(new ChoiceSheet.Option(
-                activity.getString(R.string.yt_sub_size),
-                activity.getString(R.string.yt_sub_size_value, tubePlayer.subtitleScalePercent()),
+                activity.getString(R.string.yt_sub_style),
+                activity.getString(R.string.yt_sub_style_value,
+                        tubePlayer.subtitleScalePercent(),
+                        tubePlayer.subtitleBottomPercent()),
                 false,
                 () -> {
-                    Dialog next = showSubtitleAdjuster(activity, tubePlayer, false,
+                    Dialog next = showSubtitleAdjuster(activity, tubePlayer,
                             () -> openSubtitles(activity, tubePlayer, onDialogChanged, onBack, 2));
-                    if (onDialogChanged != null) onDialogChanged.accept(next);
-                }));
-
-        choices.add(new ChoiceSheet.Option(
-                activity.getString(R.string.yt_sub_position),
-                activity.getString(R.string.yt_sub_position_value, tubePlayer.subtitleBottomPercent()),
-                false,
-                () -> {
-                    Dialog next = showSubtitleAdjuster(activity, tubePlayer, true,
-                            () -> openSubtitles(activity, tubePlayer, onDialogChanged, onBack, 3));
                     if (onDialogChanged != null) onDialogChanged.accept(next);
                 }));
 
@@ -175,10 +167,9 @@ final class TubeTracks {
 
     /**
      * 顶部轻量实时调节浮层（不遮挡底部字幕、不压暗视频画面）。
-     * positionMode = true 时严格仅支持上下方向键调整垂直位置；false 时调整字幕大小。
+     * 上下方向键调整字幕垂直位置，左右方向键调整字幕大小。
      */
-    private static Dialog showSubtitleAdjuster(Activity activity, TubePlayer tubePlayer,
-                                               boolean positionMode, Runnable onBack) {
+    private static Dialog showSubtitleAdjuster(Activity activity, TubePlayer tubePlayer, Runnable onBack) {
         ExoPlayer exo = tubePlayer.activePlayer();
         if (exo == null) return null;
 
@@ -199,7 +190,7 @@ final class TubeTracks {
         header.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView title = style.text(16, TvStyle.TEXT, true);
-        title.setText(positionMode ? R.string.yt_sub_position : R.string.yt_sub_size);
+        title.setText(R.string.yt_sub_style);
         header.addView(title);
 
         TextView valueView = style.text(16, style.accentColor(), true);
@@ -209,13 +200,14 @@ final class TubeTracks {
         card.addView(header);
 
         TextView hint = style.text(12, TvStyle.MUTED, false);
-        hint.setText(positionMode ? R.string.yt_sub_position_hint : R.string.yt_sub_size_hint);
+        hint.setText(R.string.yt_sub_style_hint);
         hint.setPadding(0, style.dp(6), 0, 0);
         card.addView(hint);
 
-        Runnable refreshValue = () -> valueView.setText(positionMode
-                ? activity.getString(R.string.yt_sub_position_value, tubePlayer.subtitleBottomPercent())
-                : activity.getString(R.string.yt_sub_size_value, tubePlayer.subtitleScalePercent()));
+        Runnable refreshValue = () -> valueView.setText(activity.getString(
+                R.string.yt_sub_style_value,
+                tubePlayer.subtitleScalePercent(),
+                tubePlayer.subtitleBottomPercent()));
         refreshValue.run();
 
         final boolean[] returned = {false};
@@ -233,36 +225,31 @@ final class TubeTracks {
                 finish.run();
                 return true;
             }
-            if (positionMode) {
-                // 字幕位置严格仅允许上下移动，忽略左右方向键
-                if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                    tubePlayer.setSubtitleBottomPercent(
-                            tubePlayer.subtitleBottomPercent() + TubeSubtitles.BOTTOM_STEP_PERCENT);
-                    refreshValue.run();
-                    return true;
-                }
-                if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                    tubePlayer.setSubtitleBottomPercent(
-                            tubePlayer.subtitleBottomPercent() - TubeSubtitles.BOTTOM_STEP_PERCENT);
-                    refreshValue.run();
-                    return true;
-                }
-                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    return true;
-                }
-            } else {
-                if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                    tubePlayer.setSubtitleScalePercent(
-                            tubePlayer.subtitleScalePercent() + TubeSubtitles.SCALE_STEP_PERCENT);
-                    refreshValue.run();
-                    return true;
-                }
-                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                    tubePlayer.setSubtitleScalePercent(
-                            tubePlayer.subtitleScalePercent() - TubeSubtitles.SCALE_STEP_PERCENT);
-                    refreshValue.run();
-                    return true;
-                }
+            // 上下移动位置
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                tubePlayer.setSubtitleBottomPercent(
+                        tubePlayer.subtitleBottomPercent() + TubeSubtitles.BOTTOM_STEP_PERCENT);
+                refreshValue.run();
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                tubePlayer.setSubtitleBottomPercent(
+                        tubePlayer.subtitleBottomPercent() - TubeSubtitles.BOTTOM_STEP_PERCENT);
+                refreshValue.run();
+                return true;
+            }
+            // 左右改变大小
+            if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                tubePlayer.setSubtitleScalePercent(
+                        tubePlayer.subtitleScalePercent() + TubeSubtitles.SCALE_STEP_PERCENT);
+                refreshValue.run();
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                tubePlayer.setSubtitleScalePercent(
+                        tubePlayer.subtitleScalePercent() - TubeSubtitles.SCALE_STEP_PERCENT);
+                refreshValue.run();
+                return true;
             }
             if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER
                     || keyCode == KeyEvent.KEYCODE_ENTER

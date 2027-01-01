@@ -14,11 +14,17 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 import okio.ByteString;
 
-/** Shared across playback attempts. Only resolved VTT tracks can enter this cache. */
+/**
+ * 字幕磁盘缓存与自动重试拦截器（同时服务主字幕与次字幕）。
+ * 仅已解析注册的 VTT 轨道可进入缓存；遇到网络波动、429/5xx 或空响应时自动退避重试。
+ */
 final class TubeCaptionCache implements Interceptor {
     private static final int MAX_TRACKS = 32;
     private static final int MAX_BYTES = 32 * 1024 * 1024;
     private static final int MAX_TRACK_BYTES = 4 * 1024 * 1024;
+    private static final int MAX_ATTEMPTS = 4;
+    private static final long[] RETRY_DELAYS_MS = {400L, 900L, 1600L};
+
     private final DiskLruCache cache;
     private final Map<HttpUrl, String> tracks = new HashMap<>();
 
@@ -45,29 +51,85 @@ final class TubeCaptionCache implements Interceptor {
 
         byte[] cached = cache.get(key);
         if (cached != null && isVtt(cached)) {
-            return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
-                    .code(200).message("OK").header("Content-Type", "text/vtt")
-                    .header("Content-Length", Integer.toString(cached.length))
-                    .body(ResponseBody.create(cached, MediaType.get("text/vtt"))).build();
+            return vttResponse(request, cached);
         }
 
-        Response response = chain.proceed(request);
-        if (response.code() == 200 && response.body() != null
-                && response.body().contentLength() <= MAX_TRACK_BYTES) {
+        IOException lastError = null;
+        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+            if (chain.call().isCanceled() || Thread.currentThread().isInterrupted()) {
+                throw new IOException("Caption request canceled");
+            }
+            if (attempt > 0) {
+                sleepBackoff(attempt - 1, chain);
+            }
+            Response response = null;
             try {
-                byte[] data = response.peekBody(MAX_TRACK_BYTES + 1L).bytes();
-                if (data.length <= MAX_TRACK_BYTES && isVtt(data)) cache.put(key, data);
+                response = chain.proceed(request);
+                int code = response.code();
+                if (code == 200 && response.body() != null
+                        && response.body().contentLength() <= MAX_TRACK_BYTES) {
+                    byte[] data = response.peekBody(MAX_TRACK_BYTES + 1L).bytes();
+                    if (data.length <= MAX_TRACK_BYTES && isVtt(data)) {
+                        cache.put(key, data);
+                        response.close();
+                        return vttResponse(request, data);
+                    }
+                    // YouTube timedtext 偶发返回 200 空响应或非 VTT 错误内容，尝试重试
+                    if (attempt + 1 < MAX_ATTEMPTS) {
+                        response.close();
+                        continue;
+                    }
+                    return response;
+                }
+                if (isRetryableCode(code) && attempt + 1 < MAX_ATTEMPTS) {
+                    response.close();
+                    continue;
+                }
+                return response;
             } catch (IOException error) {
-                response.close();
-                throw error;
+                if (response != null) response.close();
+                lastError = error;
+                if (chain.call().isCanceled() || Thread.currentThread().isInterrupted()
+                        || attempt + 1 >= MAX_ATTEMPTS) {
+                    throw error;
+                }
             }
         }
-        return response;
+        throw lastError != null ? lastError : new IOException("Caption download failed");
+    }
+
+    private static Response vttResponse(Request request, byte[] data) {
+        return new Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .header("Content-Type", "text/vtt")
+                .header("Content-Length", Integer.toString(data.length))
+                .body(ResponseBody.create(data, MediaType.get("text/vtt")))
+                .build();
+    }
+
+    private static boolean isRetryableCode(int code) {
+        return code == 408 || code == 429 || (code >= 500 && code < 600);
+    }
+
+    private static void sleepBackoff(int retryIndex, Chain chain) throws IOException {
+        long delay = RETRY_DELAYS_MS[Math.min(retryIndex, RETRY_DELAYS_MS.length - 1)];
+        try {
+            Thread.sleep(delay);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Caption retry interrupted", interrupted);
+        }
+        if (chain.call().isCanceled()) {
+            throw new IOException("Caption request canceled");
+        }
     }
 
     private static boolean isVtt(byte[] data) {
+        if (data == null || data.length < 6) return false;
         ByteString header = ByteString.of(data, 0, Math.min(data.length, 10));
         return header.utf8().startsWith("WEBVTT") || header.utf8().startsWith("\uFEFFWEBVTT");
     }
-
 }

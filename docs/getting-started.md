@@ -23,7 +23,34 @@
 ./gradlew :app:assembleDebug
 ```
 
-产物在 `app/build/outputs/apk/debug/app-debug.apk`。应用通过系统 TIF 播放，APK 没有自带本地库。普通模拟器可用于查看部分界面，但直播、广播字幕和固件音频行为需要具备对应调谐器与信号的电视。
+产物在 `app/build/outputs/apk/debug/app-debug.apk`。地面电视使用系统 TIF。调谐器、广播字幕、固件音频和硬件解码效果仍需在对应电视上验证。
+
+## Mac 本地调试
+
+在仓库根目录运行以下命令。默认编译、启动或复用虚拟电视、覆盖安装 Debug 包、重启应用并显示进程日志。按 Ctrl+C 停止查看日志，虚拟电视保持运行。
+
+```sh
+./dev.sh                  # 本地模拟直播
+./dev.sh quick            # YouTube 快捷预览
+./dev.sh youtube          # YouTube 首页
+./dev.sh channels         # 频道栏
+./dev.sh guide            # 节目表
+./dev.sh player           # 60 秒静音循环片段，使用 YouTube 播放器界面
+./dev.sh player "$VIDEO_ID"  # 使用 11 位 YouTube 视频 ID 在线播放
+./dev.sh quick --no-build --no-log  # 复用现有 APK，启动后退出脚本
+./dev.sh stop             # 关闭虚拟电视
+```
+
+方向键移动焦点，Enter 确定，Esc 返回，M 打开菜单，直播时按 G 打开节目表。若键盘快捷键被窗口拦截，可用模拟器遥控器。Debug 专用入口提供 8 个模拟频道、两段本地测试画面和半小时一档的节目表。YouTube 搜索、推荐、订阅和在线视频仍依赖实际网络及账号配置。通过系统桌面启动应用会进入普通模式。
+
+脚本固定操作端口 5580 上名为 `OTV_API31` 的 Android TV。模拟器 SDK 默认目录为 `/opt/homebrew/share/android-commandlinetools`，可用 `OTV_EMULATOR_SDK` 覆盖。编译仍使用项目的 `local.properties`。若 AVD 位于外接盘，先挂载该盘。关闭快照以节省空间，应用数据保留。启动日志保存在 `build/otv-emulator.log`。
+
+在另一台 Apple Silicon Mac 配置时，使用同一 SDK 的命令行工具安装 Android Emulator 和 Android TV 12 ARM64 镜像，创建电视设备并开启硬件键盘。已有同名 AVD 时无需重复创建。
+
+```sh
+sdkmanager emulator 'system-images;android-31;android-tv;arm64-v8a'
+avdmanager create avd -n OTV_API31 -k 'system-images;android-31;android-tv;arm64-v8a' -d tv_1080p
+```
 
 ## 在开发电视上运行
 

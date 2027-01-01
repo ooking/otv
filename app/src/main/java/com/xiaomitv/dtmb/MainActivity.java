@@ -40,7 +40,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
-public final class MainActivity extends Activity implements TvScreen.Actions, Playback.Listener {
+public class MainActivity extends Activity implements TvScreen.Actions, Playback.Listener {
     private static final String TAG = "DtmbListings";
     private static final int LISTINGS_REQUEST = 1;
     private static final String PREF_PERMISSION_ASKED = "listings_permission_asked";
@@ -772,7 +772,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
             warnIfSystemMuted();
         }
         preferences.edit().putLong("last_channel", id).apply();
-        if (findChannel(preferences.getLong("startup_channel", -1)) == null) catalog.remember(ready);
+        if (!(this instanceof LocalTv) && findChannel(preferences.getLong("startup_channel", -1)) == null)
+            catalog.remember(ready);
         guide.refreshAfterTune(ready);
         if (!ready.iptv() && playback.hasPreviewVideo(id)) {
             previews.schedule(ready, () -> active && playback.hasPreviewVideo(id), screen::invalidateChannels);
@@ -781,6 +782,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         showProgram(ready, true, false);
         renderGuide();
         refreshOptions();
+        if (this instanceof LocalTv local) local.ready();
     }
 
     @Override
@@ -1394,6 +1396,11 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     private void loadChannels() {
         if (!active) return;
         cancelChannelQuery();
+        if (this instanceof LocalTv local) {
+            applyChannels(local.channels(), null);
+            guide.acceptIptv(local.schedule());
+            return;
+        }
         long started = StartupTrace.now();
         boolean available = screen.video != null && inputs != null;
         boolean permitted = canReadListings();
@@ -1492,7 +1499,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
     // A partial result can start the requested channel or the unambiguous default. Leave other
     // fallback decisions to the final lineup so late arrivals never steal a user selection.
     private void tryEarlyTune() {
-        if (!resumePlayback || tube.holdsTelevision()) return;
+        if (this instanceof LocalTv || !resumePlayback || tube.holdsTelevision()) return;
         long target = startupTarget();
         if (target == -1 && broadcast != null && channelOrder.isEmpty()) {
             // The default lineup places broadcast channels first.
@@ -1548,7 +1555,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         guide.setChannels(channels);
         startup.merged(started);
         var preferred = findChannel(preferences.getLong("startup_channel", -1));
-        catalog.remember(preferred != null ? preferred : findChannel(preferences.getLong("last_channel", -1)));
+        if (!(this instanceof LocalTv))
+            catalog.remember(preferred != null ? preferred : findChannel(preferences.getLong("last_channel", -1)));
         if (channels.isEmpty()) {
             startup.finish("empty");
             screen.endStartup(false);
@@ -1595,6 +1603,8 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
             startupApplied = true;
             if (preferred != null) previous = preferred.id();
         }
+        if (initialSelection && this instanceof LocalTv local && local.asset(previous) == null)
+            previous = local.channels().get(0).id();
         TvListings.Channel previousChannel = findChannel(previous);
         current = previousChannel == null ? channels.get(0) : previousChannel;
         boolean shouldTune = resumePlayback || initialSelection || current.id() != previous;
@@ -1708,7 +1718,7 @@ public final class MainActivity extends Activity implements TvScreen.Actions, Pl
         return browser.visible(channels, favorites);
     }
 
-    private void openChannels() {
+    final void openChannels() {
         screen.invalidateChannels();
         screen.showChannels();
     }

@@ -10,7 +10,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /** One TV feed. All mutations and callbacks run on the UI thread. */
-final class TubeFeedPager {
+final class TubeFeedPager implements TubeRowPager {
     private final TubeCatalog catalog;
     private final TubeCatalog.Query query;
     private final BooleanSupplier active;
@@ -27,10 +27,10 @@ final class TubeFeedPager {
         ids.add(exclude);
     }
 
-    boolean hasMore() { return !started || cursor != null; }
-    boolean ready() { return hasMore() && !busy && active.getAsBoolean(); }
+    public boolean hasMore() { return !started || cursor != null; }
+    public boolean ready() { return hasMore() && !busy && active.getAsBoolean(); }
 
-    void next(Consumer<Boolean> done) {
+    public void next(Consumer<Boolean> done) {
         if (!ready()) return;
         busy = true;
         fetch(0, done);

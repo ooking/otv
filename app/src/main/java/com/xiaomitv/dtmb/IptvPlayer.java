@@ -101,11 +101,16 @@ final class IptvPlayer {
         attempt = 0;
         routeIndex = 0;
         source = prefs.getInt("source_" + target.id(),0) % target.streams().size();
-        routes = catalog.network.routes(target.feed(), target.id());
+        routes = localAsset() != null ? java.util.Collections.singletonList(IptvNetwork.DIRECT)
+                : catalog.network.routes(target.feed(), target.id());
         listener.onTuning(target.id(), true);
         connect();
         if (view == null) view = createView.get();
         view.setVisibility(View.VISIBLE);
+    }
+
+    private String localAsset() {
+        return context instanceof LocalTv local && channel != null ? local.asset(channel.id()) : null;
     }
 
     private void connect() {
@@ -119,6 +124,10 @@ final class IptvPlayer {
         listener.onLoading(context.getString(attempt == 0 ? R.string.ip_connect : R.string.ip_retrying,
                 target.name()));
         main.postDelayed(timeout, 10000);
+        if (localAsset() != null) {
+            main.post(() -> { if (token == generation) prepare(token, null); });
+            return;
+        }
         pending = connections.submit(() -> {
             if (token != generation) return;
             try {
@@ -134,9 +143,15 @@ final class IptvPlayer {
     private void prepare(int token, OkHttpClient client) {
         try {
             // Cancel only this tune, leaving playlist, artwork and guide downloads alone.
-            playbackRequests = new okhttp3.Dispatcher();
-            OkHttpClient session = client.newBuilder().dispatcher(playbackRequests).build();
-            OkHttpDataSource.Factory data = new OkHttpDataSource.Factory(session).setUserAgent("OTV/1");
+            String asset = localAsset();
+            DataSource.Factory data;
+            if (asset != null) {
+                data = () -> new androidx.media3.datasource.AssetDataSource(context);
+            } else {
+                playbackRequests = new okhttp3.Dispatcher();
+                OkHttpClient session = client.newBuilder().dispatcher(playbackRequests).build();
+                data = new OkHttpDataSource.Factory(session).setUserAgent("OTV/1");
+            }
             transferred.set(0);
             bytes = bitrate = 0;
             measuredAt = android.os.SystemClock.elapsedRealtime();
@@ -226,7 +241,8 @@ final class IptvPlayer {
                     fail(reason);
                 }
             });
-            exo.setMediaItem(MediaItem.fromUri(channel.streams().get(source)));
+            if (asset != null) exo.setRepeatMode(Player.REPEAT_MODE_ONE);
+            exo.setMediaItem(MediaItem.fromUri(asset != null ? asset : channel.streams().get(source)));
             exo.prepare();
             exo.play();
         } catch (RuntimeException failure) { fail(R.string.ip_stream_error); }
